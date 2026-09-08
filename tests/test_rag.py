@@ -6,3 +6,4 @@ def test_query_schema():
     assert req.query == "What is RAG?"
     assert req.top_k is None
     assert req.top_n is None
+

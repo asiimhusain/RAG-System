@@ -87,3 +87,4 @@ class DocumentsUI {
 document.addEventListener('DOMContentLoaded', () => {
     new DocumentsUI();
 });
+

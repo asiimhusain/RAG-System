@@ -6,8 +6,10 @@ class ApiService {
             const response = await fetch(`${API_BASE}${endpoint}`, options);
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
-                throw new Error(errorData.detail || `API Error: ${response.status}`);
+                const detail = typeof errorData.detail === 'object' ? JSON.stringify(errorData.detail) : errorData.detail;
+                throw new Error(detail || `API Error: ${response.status}`);
             }
+
             return await response.json();
         } catch (error) {
             console.error(`[API Error] ${endpoint}:`, error);
@@ -29,11 +31,11 @@ class ApiService {
         });
     }
 
-    static async query(text, sessionId = null, topK = 50, topN = 5) {
-        const body = { query: text, top_k: topK, top_n: topN };
-        if (sessionId) {
-            body.session_id = sessionId;
-        }
+    static async query(text, sessionId = null, topK = null, topN = null) {
+        const body = { query: text };
+        if (sessionId) body.session_id = sessionId;
+        if (topK !== null) body.top_k = topK;
+        if (topN !== null) body.top_n = topN;
         return this.request('/query', {
             method: 'POST',
             headers: {
@@ -43,11 +45,11 @@ class ApiService {
         });
     }
 
-    static async queryStream(text, sessionId = null, topK = 50, topN = 5, onMetadata, onToken, onDone, onError) {
-        const body = { query: text, top_k: topK, top_n: topN };
-        if (sessionId) {
-            body.session_id = sessionId;
-        }
+    static async queryStream(text, sessionId = null, topK = null, topN = null, onMetadata, onToken, onDone, onError) {
+        const body = { query: text };
+        if (sessionId) body.session_id = sessionId;
+        if (topK !== null) body.top_k = topK;
+        if (topN !== null) body.top_n = topN;
         try {
             const response = await fetch(`${API_BASE}/query/stream`, {
                 method: 'POST',
@@ -58,8 +60,10 @@ class ApiService {
             });
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
-                throw new Error(errorData.detail || `API Error: ${response.status}`);
+                const detail = typeof errorData.detail === 'object' ? JSON.stringify(errorData.detail) : errorData.detail;
+                throw new Error(detail || `API Error: ${response.status}`);
             }
+
 
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
@@ -125,6 +129,22 @@ class ApiService {
             body: JSON.stringify({ title })
         });
     }
+
+    static async fetchTTS(text) {
+        const response = await fetch(`${API_BASE}/tts`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ text })
+        });
+        if (!response.ok) {
+            throw new Error('TTS audio generation failed');
+        }
+        const blob = await response.blob();
+        return URL.createObjectURL(blob);
+    }
 }
 
 export default ApiService;
+

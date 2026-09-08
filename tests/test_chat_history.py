@@ -53,5 +53,8 @@ def test_chat_history_manager():
         assert len(messages) == 0
         
     finally:
+        if 'manager' in locals():
+            manager.close()
         if os.path.exists(temp_db_path):
             os.remove(temp_db_path)
+

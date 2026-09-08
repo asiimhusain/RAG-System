@@ -2,10 +2,26 @@
 <html lang="en">
 
 <head>
+    <script>
+        (function() {
+            const saved = localStorage.getItem('theme');
+            const isDark = saved !== 'light';
+            if (isDark) {
+                document.documentElement.classList.add('dark');
+                document.documentElement.style.backgroundColor = '#171717';
+                document.documentElement.style.colorScheme = 'dark';
+            } else {
+                document.documentElement.classList.remove('dark');
+                document.documentElement.style.backgroundColor = '#ffffff';
+                document.documentElement.style.colorScheme = 'light';
+            }
+        })();
+    </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Manage Data - RAG System</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🔍</text></svg>">
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🔍</text></svg>">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="/static/css/style.css" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
@@ -89,6 +105,10 @@
     </main>
 
     <script type="module" src="/static/js/components/documents.js"></script>
+</body>
+
+</html>
+<script type="module" src="/static/js/components/documents.js"></script>
 </body>
 
 </html>

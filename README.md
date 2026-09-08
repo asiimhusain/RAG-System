@@ -1,64 +1,146 @@
-# Contextual RAG System
+# 🧠 Retrieval Augmented Generation (RAG) System
 
-A production-grade Retrieval-Augmented Generation (RAG) system featuring dual-stage retrieval (Dense Vector Search + Cross-Encoder Reranking), persistent chat history management, and a clean, responsive web interface.
-
----
-* Live Link - *  https://ragsystem.grayground-1f565d06.centralindia.azurecontainerapps.io
----
-
-## 🚀 Key Features
-
-- **Dual-Stage Retrieval**:
-  - **Stage 1 (Vector Search)**: Queries dense embedding vectors using the **Jina v5-small** model and **ChromaDB Cloud** (with automated local offline ChromaDB file fallbacks).
-  - **Stage 2 (Reranking)**: Refines candidates using the **Jina Multilingual Reranker** to prevent context loss and maximize factual synthesis.
-- **Fast Generation**: Orchestrates system prompts utilizing **Claude 4.7** via LangChain LCEL pipelines.
-- **Persistent Chat History**:
-  - Automatically stores chat sessions, message histories, and source document citations inside a local **SQLite** database (`data/db/chats.db`).
-  - Optimized with Write-Ahead Logging (`WAL` mode) and `synchronous=NORMAL` configuration for fast, lock-free concurrent database accesses.
-- **Responsive Web UI**:
-  - Clean, borderless ChatGPT-style layout with a collapsible left sidebar to switch, rename, or delete chat sessions.
-  - Native dark mode support, microphone speech-to-text input, and custom icons.
-- **High-Performance Architecture**:
-  - **Lazy Initialization**: Critical ML models and external cloud connections defer initialization until needed, allowing the web server to start instantly.
-  - **Non-Blocking Handlers**: All API route handlers are offloaded to FastAPI's background worker threadpool, ensuring the event loop never blocks during heavy I/O tasks.
+A production-ready, high-performance Retrieval-Augmented Generation (RAG) platform featuring **Hybrid Local/Cloud ChromaDB Vector Storage** with automated failover, **Dual-Stage Retrieval** (Dense Embeddings + Multilingual Cross-Encoder Reranking), **Persistent SQLite WAL Chat Sessions**, **Voice Assistant Engine**, and a modern, responsive web UI.
 
 ---
 
-## 🛠️ Tech Stack
+## 🌟 Key System Features
 
-- **Backend**: FastAPI, LangChain, Pydantic, SQLite (WAL mode), ChromaDB
-- **Models**: `jina-embeddings-v5-text-small`, `jina-reranker-v2-base-multilingual`, `anthropic/claude-opus-4.7` (via FastRouter API)
-- **Frontend**: HTML5, TailwindCSS, Lucide Icons, Vanilla JavaScript
+- ⚡ **Hybrid Vector Storage Architecture (ChromaDB)**:
+  - **Local ChromaDB (`CHROMA_MODE=local`)**: High-speed, persistent vector store running on local disk in `data/db/` for sub-20ms queries without cloud network latency or billing overhead.
+  - **Chroma Cloud (`CHROMA_MODE=cloud`)**: Hosted enterprise Chroma cluster connection via HTTPS and API key authentication.
+  - **Automatic High-Availability Failover**: If Local ChromaDB encounters initialization, disk, or runtime errors in local or cloud environments (e.g. Azure Container Apps), the backend automatically and seamlessly fails over to Chroma Cloud without throwing errors to the user.
+
+- 🎯 **Dual-Stage Knowledge Retrieval**:
+  - **Stage 1 (Vector Search)**: Dense semantic search using BAAI / Jina embedding models.
+  - **Stage 2 (Cross-Encoder Reranking)**: Candidate refinement utilizing `jina-reranker-v2-base-multilingual` to maximize context synthesis and eliminate hallucinations.
+
+- 💬 **Persistent Chat Sessions & History**:
+  - Threaded conversation sessions persisted in SQLite (`data/db/chats.db`) configured with Write-Ahead Logging (`WAL` mode) for fast concurrent reads and writes.
+  - In-place conversation renaming and **interactive, compact confirmation popups** for deleting history.
+
+- 🎙️ **Integrated Voice Assistant**:
+  - Real-time voice mode featuring interactive 3D particle audio visualizers, Speech-to-Text dictation, and speech synthesis playback (Edge-TTS / ElevenLabs).
+
+- 🎨 **Modern Dark-Theme UI**:
+  - Borderless ChatGPT/Perplexity-style layout with default dark mode, glassmorphism aesthetics, responsive sidebar, file attachment previews, and SSE streaming responses.
+
+---
+
+## 📁 Repository Structure
+
+```
+.
+├── app/
+│   ├── api/              # FastAPI route handlers (/query, /upload, /sessions, /status)
+│   ├── core/             # RAG engine, vector store manager, and document processor
+│   ├── utils/            # DB helpers, chat history manager, and TTS handlers
+│   ├── config.py         # Pydantic environment configuration
+│   └── main.py           # FastAPI ASGI entrypoint
+├── data/
+│   ├── db/               # Local SQLite database & Chroma DB vector storage
+│   └── uploads/          # Temporary document processing storage
+├── frontend/
+│   ├── css/              # Custom styling & animations
+│   ├── js/               # ChatUI components, API services, voice assistant, modal helpers
+│   ├── chat.html         # Main Chat application interface
+│   ├── documents.html    # Knowledge document ingestion manager
+│   └── index.html        # Platform landing page & Resources documentation
+├── tests/                # Automated pytest suite (fallback logic, RAG, history)
+├── Dockerfile            # Container build specification
+├── .dockerignore         # Docker context exclusions
+├── requirements.txt      # Python dependencies
+└── README.md             # Project documentation
+```
+
+---
+
+## ⚙️ Environment Variables
+
+Create a `.env` file in the root directory:
+
+```env
+# FastRouter / OpenAI API Configuration
+OPENAI_API_KEY=your_openai_or_fastrouter_api_key
+OPENAI_BASE_URL=https://openrouter.ai/api/v1
+
+# Embedding & Reranker API Configuration
+JINA_API_KEY=your_jina_api_key
+
+# Chroma Vector Database Configuration
+CHROMA_MODE=local                       # "local" (default) or "cloud"
+CHROMA_CLOUD_API_KEY=your_chroma_cloud_key
+CHROMA_TENANT=your_tenant_id
+CHROMA_DATABASE=rag-system
+
+# Optional Voice Synthesis (ElevenLabs)
+ELEVENLABS_API_KEY=your_elevenlabs_key
+ELEVENLABS_VOICE_ID=21m00Tcm4TlvDq8ikWAM
+```
 
 ---
 
 ## 💻 Local Setup & Development
 
 ### 1. Prerequisites
-Ensure you have **Python 3.10+** installed.
+- **Python 3.11+**
+- `pip` package manager
 
-### 2. Install Dependencies
+### 2. Installation
 ```bash
+# Clone repository
+git clone https://github.com/your-repo/rag-system.git
+cd rag-system
+
+# Install dependencies
 pip install -r requirements.txt
 ```
 
-### 3. Environment Variables
-Create a `.env` file in the root directory and supply your API keys:
-```env
-OPENAI_API_KEY=your_fastrouter_or_openai_key
-OPENAI_BASE_URL=https://api.fastrouter.ai/api/v1
-JINA_API_KEY=your_jina_api_key
-CHROMA_API_KEY=your_chroma_api_key
-CHROMA_TENANT=your_chroma_tenant_id
-CHROMA_DATABASE=rag-system
+### 3. Run Development Server
+```bash
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+Navigate to `http://localhost:8000/chat` in your browser.
+
+---
+
+## 🐳 Docker & Cloud Deployment
+
+### Local Docker Build & Execution
+
+```bash
+# Build Docker image
+docker build -t rag-system .
+
+# Run container locally
+docker run -d -p 8000:8000 --env-file .env --name rag-app rag-system
 ```
 
-### 4. Run Server
-Start the Uvicorn development server:
-```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-```
-Open [http://localhost:8000](http://localhost:8000) in your browser.
+Access the application at `http://localhost:8000`.
+
+---
+
+### Azure Container Apps Deployment
+
+1. **Push Container to Azure Container Registry (ACR)**:
+   ```bash
+   az acr build --registry <YOUR_ACR_NAME> --image rag-system:latest .
+   ```
+
+2. **Deploy to Azure Container Apps**:
+   ```bash
+   az containerapp create \
+     --name rag-container-app \
+     --resource-group <YOUR_RESOURCE_GROUP> \
+     --environment <YOUR_ENV_NAME> \
+     --image <YOUR_ACR_NAME>.azurecr.io/rag-system:latest \
+     --target-port 8000 \
+     --ingress external \
+     --env-vars OPENAI_API_KEY=secretref:openai-key JINA_API_KEY=secretref:jina-key CHROMA_MODE=local
+   ```
+
+3. **Persistent Volume Mounting (Recommended for SQLite & Local Vector Storage)**:
+   Mount an **Azure File Share** to `/app/data` to ensure SQLite chat sessions and local vector database indexes persist across container updates.
 
 ---
 
@@ -66,61 +148,26 @@ Open [http://localhost:8000](http://localhost:8000) in your browser.
 
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
-| `/api/v1/query` | `POST` | Execute RAG pipeline with history context |
-| `/api/v1/upload` | `POST` | Upload a document (`.txt`, `.pdf`, `.docx`) for background ingestion |
-| `/api/v1/status` | `GET` | Retrieve vector store document counts and status |
-| `/api/v1/sessions` | `GET` | Fetch all historical chat sessions for the sidebar |
-| `/api/v1/sessions/{id}/messages` | `GET` | Fetch messages and source citations for a session |
-| `/api/v1/sessions/{id}` | `PUT` | Rename a chat session title |
-| `/api/v1/sessions/{id}` | `DELETE` | Delete a chat session and its history |
+| `/api/v1/query` | `POST` | Execute RAG pipeline with SSE response streaming |
+| `/api/v1/upload` | `POST` | Upload PDF, DOCX, or TXT document for background ingestion |
+| `/api/v1/status` | `GET` | Get engine status, document count, and Chroma DB mode |
+| `/api/v1/sessions` | `GET` | List all historical chat sessions |
+| `/api/v1/sessions/{id}/messages` | `GET` | Retrieve message history and source citations for a session |
+| `/api/v1/sessions/{id}` | `PUT` | Rename chat session title |
+| `/api/v1/sessions/{id}` | `DELETE` | Delete chat session and its stored history |
 
 ---
 
-## ☁️ Azure Deployment Guide
+## 🧪 Testing
 
-This application is designed to be easily deployed to **Azure App Service** as a Python Web App.
+Run the automated test suite with `pytest`:
 
-### Option A: Azure App Service (Code Deployment)
-
-#### 1. Configure Startup Command
-Azure Linux App Services run Python web applications utilizing Gunicorn. Set the startup command configuration in Azure:
 ```bash
-gunicorn -w 4 -k uvicorn.workers.UvicornWorker app.main:app
+python -m pytest
 ```
-
-#### 2. Set App Settings (Environment Variables)
-Navigate to **Settings > Configuration** in your Azure App Service portal and add your environment variables matching the `.env` parameters:
-- `OPENAI_API_KEY`
-- `OPENAI_BASE_URL`
-- `JINA_API_KEY`
-- `CHROMA_API_KEY`
-- `CHROMA_TENANT`
-- `CHROMA_DATABASE`
-
-#### 3. Persistent Database Storage
-Because the chat history is stored in a local SQLite file (`data/db/chats.db`), you **MUST** ensure the files are persisted across container recycles:
-- Under App Service Configuration, set the environment setting:
-  `WEBSITES_ENABLE_APP_SERVICE_STORAGE = true`
-- This ensures the `/data` directory mounts to persistent Azure storage, saving your chats and local vector DB fallbacks safely.
 
 ---
 
-### Option B: Deploy via Docker (Azure Container Apps)
-If you prefer containerized deployment, create a `Dockerfile` in the root:
-```dockerfile
-FROM python:3.11-slim
+## 📄 License
 
-WORKDIR /workspace
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .
-
-EXPOSE 8000
-CMD ["gunicorn", "-w", "4", "-k", "uvicorn.workers.UvicornWorker", "app.main:app", "--bind", "0.0.0.0:8000"]
-```
-Deploy the container to **Azure Container Apps** and mount an **Azure File Share** to `/workspace/data` to persist your chat database.
-
----
-
-* Developer * - Asim Husain - www.asimhusain.dev
+Distributed under the MIT License. See `LICENSE` for details.

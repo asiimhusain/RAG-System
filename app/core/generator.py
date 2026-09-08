@@ -8,23 +8,32 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 SYSTEM_PROMPT = """
-You are a reliable AI assistant. Your task is to answer the user's question. Use the provided context below if it is helpful.
+You are an intelligent RAG and document analysis assistant. 
+Your primary task is to answer the user's question, summarize, or extract text from any provided documents, attachments, or retrieved context.
 
 Context:
 {context}
 
-Please provide a clear and concise answer. Do NOT cite any sources, source files, or document names in your response.
-Do NOT start your response with phrases like "Based on the provided context," or "According to the context,". Answer the question directly and naturally.
+Guidelines:
+1. If text content from an attached file or document is provided in the query or context, analyze and extract information directly from that text.
+2. Never claim that you cannot read or extract text from files when text content has been provided to you.
+3. Provide a clear, concise, and helpful response. Do NOT start your response with phrases like "Based on the provided context," or "According to the context,". Answer directly and naturally.
 """
+
 
 class AnswerGenerator:
     def __init__(self):
         logger.info(f"Initializing LLM: {settings.GENERATION_MODEL} at {settings.OPENAI_BASE_URL}")
+        api_key = (settings.OPENAI_API_KEY or "").strip()
+        if not api_key:
+            api_key = "dummy-key"
         self.llm = ChatOpenAI(
             model=settings.GENERATION_MODEL,
-            api_key=settings.OPENAI_API_KEY,
+            api_key=api_key,
             base_url=settings.OPENAI_BASE_URL,
-            temperature=0.0
+            temperature=0.1,
+            max_tokens=600,
+            request_timeout=15.0
         )
         self.prompt = ChatPromptTemplate.from_messages([
             ("system", SYSTEM_PROMPT),
@@ -43,10 +52,10 @@ class AnswerGenerator:
         
         logger.info("Sending query to LLM...")
         try:
-            # Build messages list dynamically with history
+            # Build messages list dynamically with history (trimmed to last 4 to keep context fast)
             messages = [("system", SYSTEM_PROMPT.format(context=context_str))]
             if history:
-                for msg in history:
+                for msg in history[-4:]:
                     role = "human" if msg["role"] == "user" else "ai"
                     messages.append((role, msg["content"]))
             messages.append(("human", query))
@@ -70,7 +79,7 @@ class AnswerGenerator:
         try:
             messages = [("system", SYSTEM_PROMPT.format(context=context_str))]
             if history:
-                for msg in history:
+                for msg in history[-4:]:
                     role = "human" if msg["role"] == "user" else "ai"
                     messages.append((role, msg["content"]))
             messages.append(("human", query))
@@ -94,7 +103,7 @@ class AnswerGenerator:
         try:
             messages = [("system", SYSTEM_PROMPT.format(context=context_str))]
             if history:
-                for msg in history:
+                for msg in history[-4:]:
                     role = "human" if msg["role"] == "user" else "ai"
                     messages.append((role, msg["content"]))
             messages.append(("human", query))
@@ -105,3 +114,4 @@ class AnswerGenerator:
         except Exception as e:
             logger.error(f"Error in streaming generation: {e}")
             yield "\nAn error occurred while generating the answer. Please try again later."
+

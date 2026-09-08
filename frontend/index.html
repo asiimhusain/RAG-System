@@ -2,10 +2,26 @@
 <html lang="en">
 
 <head>
+    <script>
+        (function() {
+            const saved = localStorage.getItem('theme');
+            const isDark = saved !== 'light';
+            if (isDark) {
+                document.documentElement.classList.add('dark');
+                document.documentElement.style.backgroundColor = '#171717';
+                document.documentElement.style.colorScheme = 'dark';
+            } else {
+                document.documentElement.classList.remove('dark');
+                document.documentElement.style.backgroundColor = '#ffffff';
+                document.documentElement.style.colorScheme = 'light';
+            }
+        })();
+    </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Contextual RAG System</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🔍</text></svg>">
+    <title>RAG System</title>
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🔍</text></svg>">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="/static/css/style.css" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
@@ -32,7 +48,7 @@
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex justify-between h-16 items-center">
                 <div class="flex items-center gap-2">
-                    <span class="font-black text-2xl tracking-widest">T E X T R A G</span>
+                    <span class="font-black text-2xl tracking-widest">R A G</span>
                 </div>
                 <div class="hidden md:flex space-x-8 items-center translate-x-[300px]">
                     <a href="#" data-modal-target="features-modal"
@@ -55,13 +71,14 @@
     <!-- Hero Section -->
     <main class="flex-grow flex items-center justify-center px-4 mx-auto w-full max-w-7xl text-center">
         <div>
-            <h1 class="text-5xl sm:text-7xl font-extrabold tracking-tight mb-8 whitespace-nowrap">
-                <span class="text-transparent bg-clip-text bg-gradient-to-r from-blue-500 to-cyan-400">Contextual
-                    AI‑Powered RAG</span>
+            <h1 class="text-5xl sm:text-7xl font-extrabold tracking-tight mb-8 whitespace-nowrap"
+                style="color: #9acc2f;">
+                Retrieval Augmented Generation System
             </h1>
-            <p class="max-w-5xl mx-auto text-lg sm:text-xl text-[var(--text-muted)] mb-10 leading-relaxed">
-                A production-grade RAG ecosystem powered by intelligent vector search, advanced embeddings,<br>precision
-                reranking, and state-of-the-art LLMs for highly accurate knowledge retrieval and generation.
+            <p class="max-w-7xl mx-auto text-base sm:text-lg md:text-xl text-[var(--text-muted)] mb-10 leading-relaxed">
+                A scalable and reliable RAG system built with intelligent vector search, advanced embeddings, precision
+                reranking,<br class="hidden sm:inline"> and modern LLMs to deliver accurate and consistent knowledge
+                retrieval and generation, even under high workloads.
             </p>
             <div class="flex justify-center gap-4 flex-col sm:flex-row">
                 <a href="/chat"
@@ -108,10 +125,9 @@
                             </div>
                             <h3
                                 class="text-lg font-bold mb-2 group-hover:text-primary transition-colors duration-200 text-[var(--text-main)]">
-                                Chroma Cloud Sync</h3>
-                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Lightning fast remote vector
-                                search clusters pushing isolated semantic datasets via secure HTTPS pipelines directly
-                                to ChromaDB Cloud nodes.</p>
+                                Local Chroma Engine</h3>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Ultra-fast offline vector
+                                database operating directly on persistent local disk for sub-20ms semantic similarity searches.</p>
                         </div>
                     </div>
                     <!-- Card 2 -->
@@ -125,9 +141,8 @@
                             <h3
                                 class="text-lg font-bold mb-2 group-hover:text-primary transition-colors duration-200 text-[var(--text-main)]">
                                 Multilingual Cross-Encoders</h3>
-                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Mitigate middle-lost context
-                                logic. We retrieve Top 50 chunks and rerank precisely utilizing advanced Jina AI
-                                multilingual transformers.</p>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Mitigates context loss.
+                                Retrieves Top candidates and reranks precisely utilizing Jina AI multilingual cross-encoder transformers.</p>
                         </div>
                     </div>
                     <!-- Card 3 -->
@@ -140,10 +155,9 @@
                             </div>
                             <h3
                                 class="text-lg font-bold mb-2 group-hover:text-primary transition-colors duration-200 text-[var(--text-main)]">
-                                Claude 4.7 Orchestration</h3>
-                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Backed by the most highly
-                                intelligent commercial models natively orchestrated via LangChain pipelines pushing
-                                real-time logical grounding.</p>
+                                GPT-4o Mini Orchestration</h3>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Powered by high-speed commercial
+                                LLMs natively orchestrated via LangChain pipelines delivering fast, grounded responses.</p>
                         </div>
                     </div>
                     <!-- Card 4 -->
@@ -158,8 +172,7 @@
                                 class="text-lg font-bold mb-2 group-hover:text-primary transition-colors duration-200 text-[var(--text-main)]">
                                 Server-Sent Events (SSE)</h3>
                             <p class="text-xs text-[var(--text-muted)] leading-relaxed">Experience zero-latency UX.
-                                Generator tokens are streamed asynchronously straight directly from our FastRouter API
-                                into the UI instantly.</p>
+                                Generator tokens stream asynchronously from the FastAPI API into the UI in real time.</p>
                         </div>
                     </div>
                     <!-- Card 5 -->
@@ -172,10 +185,9 @@
                             </div>
                             <h3
                                 class="text-lg font-bold mb-2 group-hover:text-primary transition-colors duration-200 text-[var(--text-main)]">
-                                Dual-Mode Fallback</h3>
-                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Guaranteed 99.99% uptime. If
-                                cloud infrastructure fails, dynamic fallbacks instantaneously rebuild and mount to
-                                offline SQLite disks under milliseconds.</p>
+                                Dual-Mode Vector Storage</h3>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Seamlessly toggle between local
+                                disk storage and Cloud Chroma DB clusters via a single configuration variable.</p>
                         </div>
                     </div>
                     <!-- Card 6 -->
@@ -188,10 +200,9 @@
                             </div>
                             <h3
                                 class="text-lg font-bold mb-2 group-hover:text-primary transition-colors duration-200 text-[var(--text-main)]">
-                                Stateless Architecture</h3>
-                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Deployed purely on modern Python
-                                ASGI web-servers. Container-ready, completely immutable horizontal scalability requiring
-                                zero session management.</p>
+                                Container-Ready Stack</h3>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">Built for production. Docker-ready,
+                                lightweight Python ASGI web-servers designed for Azure Container Apps & cloud VMs.</p>
                         </div>
                     </div>
                 </div>
@@ -298,8 +309,7 @@
                                     class="w-5 h-5 text-purple-600 dark:text-purple-400 flex-shrink-0"></i>
                                 <div class="flex flex-col">
                                     <span class="text-xs font-bold text-[var(--text-main)]">LCEL Logic</span>
-                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">LangChain
-                                        Pipeline</span>
+                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">LangChain Pipeline</span>
                                 </div>
                             </div>
                         </div>
@@ -329,8 +339,7 @@
                                 <span
                                     class="text-[10px] font-bold tracking-widest text-[var(--text-muted)] uppercase block mb-1">Layer
                                     03</span>
-                                <h4 class="text-xs uppercase font-extrabold text-[var(--text-main)]">AI Orchestration
-                                </h4>
+                                <h4 class="text-xs uppercase font-extrabold text-[var(--text-main)]">AI Orchestration</h4>
                             </div>
 
                             <!-- 1. Embed Card (Embedding Layer) -->
@@ -340,8 +349,7 @@
                                     class="w-5 h-5 text-blue-500 flex-shrink-0 group-hover:scale-110 duration-200"></i>
                                 <div class="flex flex-col">
                                     <span class="text-xs font-bold text-[var(--text-main)]">Embedding Layer</span>
-                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">Jina API
-                                        (v5-small)</span>
+                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">Jina Embeddings (v5)</span>
                                 </div>
                             </div>
 
@@ -352,8 +360,7 @@
                                     class="w-5 h-5 text-cyan-500 flex-shrink-0 group-hover:scale-110 duration-200"></i>
                                 <div class="flex flex-col">
                                     <span class="text-xs font-bold text-[var(--text-main)]">Vector Database</span>
-                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">Chroma Cloud
-                                        (N=50)</span>
+                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">Local ChromaDB Index</span>
                                 </div>
                             </div>
 
@@ -364,8 +371,7 @@
                                     class="w-5 h-5 text-orange-500 flex-shrink-0 group-hover:scale-110 duration-200"></i>
                                 <div class="flex flex-col">
                                     <span class="text-xs font-bold text-[var(--text-main)]">Reranking Layer</span>
-                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">Jina Reranker
-                                        (N=5)</span>
+                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">Jina Reranker v2</span>
                                 </div>
                             </div>
 
@@ -376,8 +382,7 @@
                                     class="w-5 h-5 text-rose-500 flex-shrink-0 group-hover:scale-110 duration-200"></i>
                                 <div class="flex flex-col">
                                     <span class="text-xs font-bold text-[var(--text-main)]">LLM Layer</span>
-                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">Claude 4.7
-                                        Engine</span>
+                                    <span class="text-[9px] text-[var(--text-muted)] font-normal">GPT-4o Mini Engine</span>
                                 </div>
                             </div>
                         </div>
@@ -461,17 +466,52 @@
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
                         Comprehensive developer guides and technical specifications for interacting with our RAG and
-                        Semantic Search infrastructure. Below you will find structured walk-through details designed to
-                        streamline ingestion, testing, and production alignment.
+                        Semantic Search infrastructure. Below you will find structured walkthrough details designed to
+                        streamline ingestion, vector search, cross-encoder reranking, and generation.
                     </p>
-                    <div class="p-6 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                        <h4 class="text-sm font-bold text-[var(--text-main)] mb-2">Getting Started Guide</h4>
-                        <p class="text-xs text-[var(--text-muted)] leading-relaxed mb-4">
-                            Connect your pipelines, setup custom knowledge sets, ingest documents, and configure
-                            dual-stage cross-encoder search retrieval in minutes.
-                        </p>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2 text-primary font-bold text-sm">
+                                <i data-lucide="upload-cloud" class="w-4 h-4"></i> 1. Document Ingestion
+                            </div>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                                Multi-format document loading (PDF, DOCX, TXT) with automatic text extraction, 500-token character chunking, and 50-token overlap.
+                            </p>
+                        </div>
+                        <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2 text-blue-500 font-bold text-sm">
+                                <i data-lucide="hash" class="w-4 h-4"></i> 2. Dense Vector Indexing
+                            </div>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                                Document chunks are embedded via Jina AI embeddings (`retrieval.passage`) and indexed directly in local ChromaDB storage.
+                            </p>
+                        </div>
+                        <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2 text-orange-500 font-bold text-sm">
+                                <i data-lucide="filter" class="w-4 h-4"></i> 3. Two-Stage Search & Rerank
+                            </div>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                                Vector similarity search retrieves candidate chunks, followed by Jina Multilingual Cross-Encoder reranking for top relevance.
+                            </p>
+                        </div>
+                        <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2 text-green-500 font-bold text-sm">
+                                <i data-lucide="sparkles" class="w-4 h-4"></i> 4. Real-Time Streaming Output
+                            </div>
+                            <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                                Context-grounded response generation via LLM streamed token-by-token directly to the browser via Server-Sent Events (SSE).
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] flex items-center justify-between flex-wrap gap-4">
+                        <div>
+                            <h4 class="text-sm font-bold text-[var(--text-main)]">Ready to test the pipeline?</h4>
+                            <p class="text-xs text-[var(--text-muted)]">Open the interactive chat interface to query uploaded documents in real time.</p>
+                        </div>
                         <a href="/chat"
-                            class="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">
+                            class="px-5 py-2.5 rounded-xl bg-primary text-white font-bold text-xs tracking-wider uppercase hover:opacity-90 transition flex items-center gap-2">
                             Open Interactive Chat <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
                         </a>
                     </div>
@@ -483,24 +523,36 @@
                         <i data-lucide="code" class="w-8 h-8 text-primary"></i> APIs
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        FastAPI Router specifications, custom endpoints, schema validation logic, and SSE controller
-                        details. Our API endpoints allow programmatic control over vector insertions, document status
-                        monitoring, query executions, and low-latency token streaming.
+                        FastAPI Router specifications, custom endpoints, schema validation logic, and SSE controller details. All endpoints accept and return structured JSON schemas with full CORS support.
                     </p>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                            <span
-                                class="text-[9px] font-bold text-primary uppercase bg-primary/10 px-2 py-0.5 rounded-full">Post</span>
-                            <h4 class="text-xs font-bold text-[var(--text-main)] mt-2">/api/v1/query</h4>
-                            <p class="text-[10px] text-[var(--text-muted)] mt-1">Accepts questions, runs dual-stage
-                                retrieval, and returns answers.</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2">
+                                <span class="text-[9px] font-bold text-primary uppercase bg-primary/10 px-2 py-0.5 rounded-full">POST</span>
+                                <h4 class="text-xs font-bold text-[var(--text-main)]">/api/v1/query</h4>
+                            </div>
+                            <p class="text-[11px] text-[var(--text-muted)] leading-relaxed">Synchronous RAG pipeline query execution returning context sources and generated response.</p>
                         </div>
-                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                            <span
-                                class="text-[9px] font-bold text-green-500 uppercase bg-green-500/10 px-2 py-0.5 rounded-full">Stream</span>
-                            <h4 class="text-xs font-bold text-[var(--text-main)] mt-2">/api/v1/stream</h4>
-                            <p class="text-[10px] text-[var(--text-muted)] mt-1">Server-Sent Events interface for
-                                low-latency generation streaming.</p>
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2">
+                                <span class="text-[9px] font-bold text-green-500 uppercase bg-green-500/10 px-2 py-0.5 rounded-full">STREAM</span>
+                                <h4 class="text-xs font-bold text-[var(--text-main)]">/api/v1/query/stream</h4>
+                            </div>
+                            <p class="text-[11px] text-[var(--text-muted)] leading-relaxed">Server-Sent Events (SSE) stream returning metadata and tokens as they are generated.</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2">
+                                <span class="text-[9px] font-bold text-yellow-500 uppercase bg-yellow-500/10 px-2 py-0.5 rounded-full">POST</span>
+                                <h4 class="text-xs font-bold text-[var(--text-main)]">/api/v1/upload</h4>
+                            </div>
+                            <p class="text-[11px] text-[var(--text-muted)] leading-relaxed">Uploads documents (PDF, DOCX, TXT), extracts text instantly, and indexes in background.</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-2">
+                            <div class="flex items-center gap-2">
+                                <span class="text-[9px] font-bold text-purple-500 uppercase bg-purple-500/10 px-2 py-0.5 rounded-full">GET / DELETE</span>
+                                <h4 class="text-xs font-bold text-[var(--text-main)]">/api/v1/sessions</h4>
+                            </div>
+                            <p class="text-[11px] text-[var(--text-muted)] leading-relaxed">Fetch, rename, or delete chat sessions and message history stored in SQLite WAL database.</p>
                         </div>
                     </div>
                 </div>
@@ -511,19 +563,25 @@
                         <i data-lucide="cpu" class="w-8 h-8 text-primary"></i> Models
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Large Language Model configurations, routing protocols, generation parameters, and semantic
-                        context limits. We utilize highly advanced model weights configured with optimal temperature
-                        parameters to guarantee grounded and context-appropriate answers.
+                        LLM configurations, system prompt context rules, generation parameters, and model routing.
                     </p>
-                    <div
-                        class="p-5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] flex gap-4 items-start">
-                        <i data-lucide="bot" class="w-8 h-8 text-primary mt-1"></i>
-                        <div>
-                            <h4 class="text-sm font-bold text-[var(--text-main)]">Claude 4.7 Engine</h4>
-                            <p class="text-xs text-[var(--text-muted)] leading-relaxed mt-1">
-                                Default context reasoning engine. Backed by state-of-the-art parameters tuned for
-                                factual grounding, logical consistency, and document synthesis.
-                            </p>
+                    <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center font-bold">
+                                <i data-lucide="bot" class="w-5 h-5"></i>
+                            </div>
+                            <div>
+                                <h4 class="text-sm font-bold text-[var(--text-main)]">GPT-4o Mini Engine</h4>
+                                <span class="text-[10px] text-[var(--text-muted)]">Model ID: openai/gpt-4o-mini</span>
+                            </div>
+                        </div>
+                        <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                            High-speed, low-cost LLM engine configured with `temperature=0.1` for factual grounding and minimal hallucination. Receives retrieved document context snippets dynamically injected into the system prompt.
+                        </p>
+                        <div class="grid grid-cols-3 gap-2 text-center pt-2 text-[10px] font-mono text-[var(--text-muted)]">
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Temperature: 0.1</div>
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Max Tokens: 600</div>
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Context History: Last 4</div>
                         </div>
                     </div>
                 </div>
@@ -534,17 +592,26 @@
                         <i data-lucide="hash" class="w-8 h-8 text-primary"></i> Embeddings
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Vector representations, chunk sizes, token constraints, and remote embedding engine interfaces.
-                        Our dense vector mappings capture deep semantic attributes of document fragments, enabling
-                        multi-lingual search queries to align seamlessly.
+                        Vector representations, asymmetric task optimization hints, chunk sizes, and embedding LRU caching parameters.
                     </p>
-                    <div class="p-5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                        <h4 class="text-xs font-bold text-blue-500 uppercase tracking-wider">Jina AI Embedding
-                            (v5-small)</h4>
-                        <p class="text-xs text-[var(--text-muted)] leading-relaxed mt-2">
-                            A highly optimized, multilingual bi-encoder that processes user requests and documents into
-                            dense semantic vector representations for similarity checks.
+                    <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center font-bold">
+                                <i data-lucide="hash" class="w-5 h-5"></i>
+                            </div>
+                            <div>
+                                <h4 class="text-sm font-bold text-[var(--text-main)]">Jina AI Embeddings (v5-small)</h4>
+                                <span class="text-[10px] text-[var(--text-muted)]">Model ID: jina-embeddings-v5-text-small</span>
+                            </div>
+                        </div>
+                        <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                            Multilingual dense vector bi-encoder. Text chunks are indexed with `task="retrieval.passage"`, while search queries use `task="retrieval.query"`. Includes an in-memory LRU query cache for 0ms repeat query hits.
                         </p>
+                        <div class="grid grid-cols-3 gap-2 text-center pt-2 text-[10px] font-mono text-[var(--text-muted)]">
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Chunk Size: 500</div>
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Chunk Overlap: 50</div>
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">LRU Cache: 2048 entries</div>
+                        </div>
                     </div>
                 </div>
 
@@ -554,36 +621,101 @@
                         <i data-lucide="filter" class="w-8 h-8 text-primary"></i> Rerankers
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Dual-stage similarity cross-encoders and reranking backend logic. Rerankers analyze semantic
-                        overlap directly between raw queries and returned vector chunks, preventing middle-lost contexts
-                        and maximizing structural synthesis.
+                        Cross-encoder similarity scoring that evaluates query and chunk pairs together to prevent lost-in-the-middle context issues.
                     </p>
-                    <div class="p-5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                        <h4 class="text-xs font-bold text-orange-500 uppercase tracking-wider">Jina Multilingual
-                            Reranker</h4>
-                        <p class="text-xs text-[var(--text-muted)] leading-relaxed mt-2">
-                            Selects the Top 50 retrieved vector chunks and calculates precise semantic relevance scores
-                            using cross-encoders, narrowing the result set to the best 5 chunks for LLM context
-                            generation.
+                    <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-500 flex items-center justify-center font-bold">
+                                <i data-lucide="filter" class="w-5 h-5"></i>
+                            </div>
+                            <div>
+                                <h4 class="text-sm font-bold text-[var(--text-main)]">Jina Multilingual Reranker v2</h4>
+                                <span class="text-[10px] text-[var(--text-muted)]">Model ID: jina-reranker-v2-base-multilingual</span>
+                            </div>
+                        </div>
+                        <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                            Evaluates candidate chunks retrieved from vector search and re-orders them by true semantic relevance. Short queries (≤ 5 words) automatically bypass the reranker to save 500-1500ms network latency.
                         </p>
+                        <div class="grid grid-cols-3 gap-2 text-center pt-2 text-[10px] font-mono text-[var(--text-muted)]">
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Retrieval Top K: 15</div>
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Rerank Top N: 3</div>
+                            <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5">Timeout: 1.2s strict</div>
+                        </div>
                     </div>
                 </div>
 
                 <!-- Vector Database Section -->
                 <div id="resources-db" class="resource-content-pane space-y-6 hidden">
                     <h2 class="text-3xl font-extrabold tracking-tight text-[var(--text-main)] flex items-center gap-3">
-                        <i data-lucide="database" class="w-8 h-8 text-primary"></i> Vector Database
+                        <i data-lucide="database" class="w-8 h-8 text-primary"></i> Vector Database Architecture
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Chroma DB collection collections, indexing algorithms, connection pools, and real-time syncing
-                        pipelines. The local vector index structures data for rapid k-Nearest Neighbors distance scoring
-                        (Cosine/L2 similarity).
+                        Hybrid Vector Storage Architecture featuring persistent Local ChromaDB for low-latency queries alongside enterprise Chroma Cloud cluster integration with dynamic runtime failover.
                     </p>
-                    <div class="p-5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                        <h4 class="text-xs font-bold text-cyan-500 uppercase tracking-wider">ChromaDB Cloud Nodes</h4>
-                        <p class="text-xs text-[var(--text-muted)] leading-relaxed mt-2">
-                            Saves isolated semantic vector indices securely. Utilizes distance functions (Cosine, L2) to
-                            quickly isolate and query document representations.
+
+                    <!-- Dual Mode Grid -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- Local ChromaDB Card -->
+                        <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-3 flex flex-col justify-between">
+                            <div class="space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-10 h-10 rounded-xl bg-cyan-500/10 text-cyan-500 flex items-center justify-center font-bold">
+                                            <i data-lucide="hard-drive" class="w-5 h-5"></i>
+                                        </div>
+                                        <div>
+                                            <h4 class="text-sm font-bold text-[var(--text-main)]">Local ChromaDB</h4>
+                                            <span class="text-[10px] text-cyan-400 font-mono">CHROMA_MODE=local</span>
+                                        </div>
+                                    </div>
+                                    <span class="px-2 py-0.5 text-[9px] font-semibold rounded-full bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">Primary / Default</span>
+                                </div>
+                                <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                                    Vector embeddings &amp; metadata are stored on local disk in `data/db/`. Sub-20ms instant similarity scoring without internet latency or third-party cloud billing overhead.
+                                </p>
+                            </div>
+                            <div class="grid grid-cols-3 gap-1.5 text-center pt-2 text-[10px] font-mono text-[var(--text-muted)] border-t border-[var(--glass-border)]">
+                                <div class="p-1.5 rounded-lg bg-black/5 dark:bg-white/5">Storage: data/db/</div>
+                                <div class="p-1.5 rounded-lg bg-black/5 dark:bg-white/5">Latency: &lt;20ms</div>
+                                <div class="p-1.5 rounded-lg bg-black/5 dark:bg-white/5">Cost: Free</div>
+                            </div>
+                        </div>
+
+                        <!-- Cloud ChromaDB Card -->
+                        <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-3 flex flex-col justify-between">
+                            <div class="space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center font-bold">
+                                            <i data-lucide="cloud" class="w-5 h-5"></i>
+                                        </div>
+                                        <div>
+                                            <h4 class="text-sm font-bold text-[var(--text-main)]">Chroma Cloud</h4>
+                                            <span class="text-[10px] text-purple-400 font-mono">CHROMA_MODE=cloud</span>
+                                        </div>
+                                    </div>
+                                    <span class="px-2 py-0.5 text-[9px] font-semibold rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30">Enterprise / Managed</span>
+                                </div>
+                                <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                                    Hosted ChromaDB cloud cluster connected over HTTPS using `CHROMA_CLOUD_API_KEY` and tenant endpoints. Ideal for multi-node production deployment &amp; distributed scaling.
+                                </p>
+                            </div>
+                            <div class="grid grid-cols-3 gap-1.5 text-center pt-2 text-[10px] font-mono text-[var(--text-muted)] border-t border-[var(--glass-border)]">
+                                <div class="p-1.5 rounded-lg bg-black/5 dark:bg-white/5">Connection: HTTPS API</div>
+                                <div class="p-1.5 rounded-lg bg-black/5 dark:bg-white/5">Auth: API Key</div>
+                                <div class="p-1.5 rounded-lg bg-black/5 dark:bg-white/5">Scale: Multi-Tenant</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Failover Engine Banner -->
+                    <div class="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 space-y-2">
+                        <div class="flex items-center gap-2 text-amber-400 font-semibold text-xs">
+                            <i data-lucide="shield-check" class="w-4 h-4 text-amber-400"></i>
+                            Automatic High-Availability Failover System
+                        </div>
+                        <p class="text-xs text-[var(--text-muted)] leading-relaxed">
+                            If Local ChromaDB encounters disk full errors, permission issues, missing dependencies, or runtime failures (in local or Azure Container App production), the RAG pipeline automatically &amp; seamlessly fails over to Chroma Cloud. Synchronization &amp; search requests route without throwing 500 errors to the client.
                         </p>
                     </div>
                 </div>
@@ -594,40 +726,60 @@
                         <i data-lucide="layers" class="w-8 h-8 text-primary"></i> Components
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Modular UI components, theme controllers, dynamic modal handlers, and client-side web scripts.
-                        Every component integrates seamlessly with vanilla styling APIs and ensures fully responsive
-                        behavior across mobile and desktop devices.
+                        Frontend and backend modules forming the user experience and data pipeline.
                     </p>
-                    <ul class="space-y-3 text-xs text-[var(--text-muted)]">
-                        <li class="flex items-center gap-2"><i data-lucide="check" class="w-4 h-4 text-green-500"></i>
-                            ThemeManager (Light/Dark themes)</li>
-                        <li class="flex items-center gap-2"><i data-lucide="check" class="w-4 h-4 text-green-500"></i>
-                            Modal Controller (Features, Architecture, Resources)</li>
-                        <li class="flex items-center gap-2"><i data-lucide="check" class="w-4 h-4 text-green-500"></i>
-                            Chat Manager (Streaming SSE interactions)</li>
-                    </ul>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-1">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">ChatUI (`chat.js`)</h4>
+                            <p class="text-[11px] text-[var(--text-muted)]">Manages SSE streaming, auto-resizing textarea, in-place session renames, and requestAnimationFrame render throttling.</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-1">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">VoiceAssistant (`voice_assistant.js`)</h4>
+                            <p class="text-[11px] text-[var(--text-muted)]">Integrated speech recognition and ElevenLabs / Edge-TTS audio playback engine.</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-1">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">DocumentProcessor</h4>
+                            <p class="text-[11px] text-[var(--text-muted)]">Parses PDF, DOCX, and TXT files using PyMuPDF, python-docx, and LangChain splitters.</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-1">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">ChatHistoryManager</h4>
+                            <p class="text-[11px] text-[var(--text-muted)]">Persistent connection SQLite WAL database for chat sessions and message persistence.</p>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Technologies Section -->
                 <div id="resources-tech" class="resource-content-pane space-y-6 hidden">
                     <h2 class="text-3xl font-extrabold tracking-tight text-[var(--text-main)] flex items-center gap-3">
-                        <i data-lucide="pocket" class="w-8 h-8 text-primary"></i> Technologies
+                        <i data-lucide="terminal" class="w-8 h-8 text-primary"></i> Technologies
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Core programming languages, frameworks, web servers, and third-party libraries forming the
-                        foundation of our RAG ecosystem. This highly optimized system leverages modern asynchronous
-                        Python paradigms to ensure peak performance.
+                        Core programming languages, frameworks, web servers, and UI toolkits.
                     </p>
-                    <div class="grid grid-cols-2 gap-4">
-                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                            <h4 class="text-xs font-bold text-[var(--text-main)]">Python ASGI</h4>
-                            <p class="text-[10px] text-[var(--text-muted)] mt-1">FastAPI, Uvicorn, SSE Starlette
-                                servers.</p>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <div class="p-3.5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">Python 3.11+</h4>
+                            <p class="text-[10px] text-[var(--text-muted)] mt-0.5">Asynchronous runtime</p>
                         </div>
-                        <div class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
+                        <div class="p-3.5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">FastAPI & Uvicorn</h4>
+                            <p class="text-[10px] text-[var(--text-muted)] mt-0.5">ASGI web server</p>
+                        </div>
+                        <div class="p-3.5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
                             <h4 class="text-xs font-bold text-[var(--text-main)]">LangChain</h4>
-                            <p class="text-[10px] text-[var(--text-muted)] mt-1">Chains, prompt templates, and agent
-                                orchestration.</p>
+                            <p class="text-[10px] text-[var(--text-muted)] mt-0.5">LCEL pipeline logic</p>
+                        </div>
+                        <div class="p-3.5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">ChromaDB (Local/Cloud)</h4>
+                            <p class="text-[10px] text-[var(--text-muted)] mt-0.5">Hybrid vector store with auto-failover</p>
+                        </div>
+                        <div class="p-3.5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">TailwindCSS</h4>
+                            <p class="text-[10px] text-[var(--text-muted)] mt-0.5">Modern UI styling</p>
+                        </div>
+                        <div class="p-3.5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
+                            <h4 class="text-xs font-bold text-[var(--text-main)]">Lucide Icons</h4>
+                            <p class="text-[10px] text-[var(--text-muted)] mt-0.5">Clean SVG iconography</p>
                         </div>
                     </div>
                 </div>
@@ -638,16 +790,32 @@
                         <i data-lucide="git-branch" class="w-8 h-8 text-primary"></i> Architecture
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Detailed layout of system modules, data retrieval sequences, and execution flows. Information
-                        processing layers are compartmentalized to ensure low-latency ingestion, highly secure memory
-                        indices, and modular fallbacks.
+                        Data processing sequences, dual-stage retrieval pipeline, and real-time generation routing.
                     </p>
-                    <div class="p-5 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)]">
-                        <p class="text-xs text-[var(--text-muted)] leading-relaxed">
-                            Structured data ingest chunks are fed through Jina Embeddings, indexed in Chroma, retrieved
-                            asynchronously, score-ranked via Cross-Encoder Rerankers, and synthesized into Claude's
-                            context space.
-                        </p>
+                    <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-3">
+                        <h4 class="text-xs font-bold text-primary uppercase tracking-wider">End-to-End Query Execution Pipeline</h4>
+                        <div class="space-y-2 text-xs text-[var(--text-muted)]">
+                            <div class="flex items-center gap-2.5">
+                                <span class="w-5 h-5 rounded-full bg-primary/10 text-primary font-bold text-[10px] flex items-center justify-center flex-shrink-0">1</span>
+                                <span>User submits query → Frontend checks voice / text mode and dispatches SSE request.</span>
+                            </div>
+                            <div class="flex items-center gap-2.5">
+                                <span class="w-5 h-5 rounded-full bg-primary/10 text-primary font-bold text-[10px] flex items-center justify-center flex-shrink-0">2</span>
+                                <span>Query is checked against in-memory LRU Embedding Cache (0ms hit) or embedded via Jina API (`task="retrieval.query"`).</span>
+                            </div>
+                            <div class="flex items-center gap-2.5">
+                                <span class="w-5 h-5 rounded-full bg-primary/10 text-primary font-bold text-[10px] flex items-center justify-center flex-shrink-0">3</span>
+                                <span>Local ChromaDB performs Cosine / L2 distance search and retrieves top candidates (`RETRIEVAL_TOP_K=15`).</span>
+                            </div>
+                            <div class="flex items-center gap-2.5">
+                                <span class="w-5 h-5 rounded-full bg-primary/10 text-primary font-bold text-[10px] flex items-center justify-center flex-shrink-0">4</span>
+                                <span>Jina Multilingual Cross-Encoder reranks candidate chunks to select best matches (`RERANK_TOP_N=3`). Short queries (≤ 5 words) bypass reranker.</span>
+                            </div>
+                            <div class="flex items-center gap-2.5">
+                                <span class="w-5 h-5 rounded-full bg-primary/10 text-primary font-bold text-[10px] flex items-center justify-center flex-shrink-0">5</span>
+                                <span>LLM generates response incorporating top chunks and recent conversation history, streamed token-by-token via SSE.</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -657,16 +825,29 @@
                         <i data-lucide="settings" class="w-8 h-8 text-primary"></i> Implementation Details
                     </h2>
                     <p class="text-sm text-[var(--text-muted)] leading-relaxed">
-                        Production configurations, filesystem organization, container scripts, local dev servers, and
-                        telemetry utilities. Detailed instructions for environment setup, offline disk fallback logic,
-                        and scaling indices to handle multi-tenant loads.
+                        System configuration parameters, performance tunings, and database defaults.
                     </p>
-                    <div
-                        class="p-4 rounded-xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] text-[10px] font-mono text-[var(--text-muted)] space-y-1">
-                        <div>PORT: 8000</div>
-                        <div>HOST: 0.0.0.0</div>
-                        <div>RELOAD: enabled</div>
-                        <div>DATABASE: offline sqlite disk fallback</div>
+                    <div class="p-5 rounded-2xl bg-black/5 dark:bg-white/[0.02] border border-[var(--glass-border)] space-y-3 font-mono text-xs">
+                        <div class="flex justify-between border-b border-[var(--glass-border)] pb-2">
+                            <span class="text-[var(--text-muted)]">Vector Mode:</span>
+                            <span class="text-green-500 font-bold">CHROMA_MODE=local</span>
+                        </div>
+                        <div class="flex justify-between border-b border-[var(--glass-border)] pb-2">
+                            <span class="text-[var(--text-muted)]">Retrieval Top K:</span>
+                            <span class="text-blue-500 font-bold">15 chunks</span>
+                        </div>
+                        <div class="flex justify-between border-b border-[var(--glass-border)] pb-2">
+                            <span class="text-[var(--text-muted)]">Rerank Top N:</span>
+                            <span class="text-orange-500 font-bold">3 chunks</span>
+                        </div>
+                        <div class="flex justify-between border-b border-[var(--glass-border)] pb-2">
+                            <span class="text-[var(--text-muted)]">Database Journal:</span>
+                            <span class="text-purple-500 font-bold">SQLite WAL Mode</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-[var(--text-muted)]">DOM Rendering:</span>
+                            <span class="text-cyan-500 font-bold">requestAnimationFrame Throttled</span>
+                        </div>
                     </div>
                 </div>
             </div>
