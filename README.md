@@ -73,6 +73,14 @@ python -m app.main
 
 Open <http://127.0.0.1:8000>. The main pages are Chat (`/`), Knowledge Base (`/documents`), and Admin (`/admin`). The FastAPI schema is available at `/docs`.
 
+When running the Docker image locally, publish only on host loopback and enable the Docker loopback setting so the app recognizes requests forwarded through Docker's bridge:
+
+```powershell
+docker run --rm --env-file .env -e APP_DOCKER_LOOPBACK=true -p 127.0.0.1:8000:8000 ragpipeline:latest
+```
+
+If Docker reports a different bridge gateway address, set `APP_DOCKER_GATEWAY_IP` to that address. Keep the published host address at `127.0.0.1` for this local HTTP mode.
+
 Use the Admin page to add documents or approved websites. The Knowledge Base page is for browsing and filtering indexed content. New installations create empty storage directories automatically.
 
 ## Configuration

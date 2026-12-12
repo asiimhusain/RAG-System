@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     APP_ADMIN_USERNAME: str = "admin"
     APP_ADMIN_PASSWORD: str = ""  # Local-only development default is adminpass.
     APP_ALLOW_LOCAL_UNAUTHENTICATED: bool = True
+    # Opt in only when Docker publishes this container on host loopback.
+    APP_DOCKER_LOOPBACK: bool = False
+    APP_DOCKER_GATEWAY_IP: str = "172.17.0.1"
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024
     MAX_DOCUMENT_CHARS: int = 2_000_000
     

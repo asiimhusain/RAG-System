@@ -143,19 +143,29 @@ def _revoke_admin_session(token: str | None) -> None:
     with _ADMIN_SESSIONS_LOCK:
         _ADMIN_SESSIONS.pop(token, None)
 
+def _is_loopback_request(request: Request) -> bool:
+    """Recognize direct localhost and explicitly enabled Docker host-loopback traffic."""
+    if not request.client or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        return False
+    if any(h in request.headers for h in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")):
+        return False
+    if request.client.host in {"127.0.0.1", "::1"}:
+        return True
+    return settings.APP_DOCKER_LOOPBACK and request.client.host == settings.APP_DOCKER_GATEWAY_IP
+
 @app.middleware("http")
 async def protect_owner_data(request: Request, call_next):
     path=request.url.path;method=request.method
     admin_path=path.startswith("/admin/")
     admin_api=path.startswith("/admin/api/")
     private_api=path.startswith("/api/v1/") or admin_api
-    remote_protected=private_api or admin_path or path in {"/chat","/reader","/documents"}
-    public=path in {"/","/healthz","/admin","/admin/","/admin/api/login","/admin/api/logout"} or path.startswith("/static/")
+    remote_protected=private_api or admin_path or path in {"/","/chat","/reader","/documents"}
+    public=path in {"/healthz","/admin","/admin/","/admin/api/login","/admin/api/logout"} or path.startswith("/static/")
     actor=Identity("anonymous","anonymous")
     def reject(status,detail,event,headers=None):
         audit(event,path,status,actor)
         return JSONResponse({"detail":detail},status_code=status,headers={"Cache-Control":"no-store",**(headers or {})})
-    loopback=bool(request.client and request.client.host in {"127.0.0.1","::1"} and request.url.hostname in {"localhost","127.0.0.1","::1"} and not any(h in request.headers for h in ("forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto")))
+    loopback=_is_loopback_request(request)
     # Remote credentials and private data must never travel over plain HTTP,
     # even when APP_PRODUCTION was accidentally left disabled.
     if remote_protected and not loopback:
@@ -271,7 +281,7 @@ class AdminLoginRequest(BaseModel):
 
 @app.post("/admin/api/login", include_in_schema=False)
 def admin_login(req: AdminLoginRequest, request: Request):
-    loopback=bool(request.client and request.client.host in {"127.0.0.1","::1"} and request.url.hostname in {"localhost","127.0.0.1","::1"} and not any(h in request.headers for h in ("forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto")))
+    loopback=_is_loopback_request(request)
     if not loopback and request.url.scheme!="https":
         return JSONResponse({"detail":"HTTPS is required for remote access"},status_code=426,headers={"Cache-Control":"no-store"})
     admin_password=settings.APP_ADMIN_PASSWORD
