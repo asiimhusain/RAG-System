@@ -23,7 +23,7 @@
     <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=chat-history-1" rel="stylesheet">
+    <link href="/static/css/style.css?v=admin-password-toggle-1" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
@@ -56,8 +56,14 @@
             <form id="admin-login-form" class="admin-login-form">
                 <input id="admin-username" type="text" required autocomplete="username" placeholder="Username"
                     aria-label="Username">
-                <input id="admin-password" type="password" required autocomplete="current-password"
-                    placeholder="Password" aria-label="Password">
+                <div class="admin-password-wrap">
+                    <input id="admin-password" type="password" required autocomplete="current-password"
+                        placeholder="Password" aria-label="Password">
+                    <button id="admin-password-toggle" class="admin-password-toggle" type="button"
+                        aria-label="Show password" aria-pressed="false" title="Show password">
+                        <i data-lucide="eye" aria-hidden="true"></i>
+                    </button>
+                </div>
                 <p id="admin-login-error" class="admin-login-error" role="alert" hidden></p>
                 <button id="admin-login-btn" type="submit" class="admin-login-submit">Log In</button>
             </form>
@@ -484,7 +490,7 @@
         </div>
     </dialog>
 
-    <script type="module" src="/static/js/components/admin.js?v=admin-session-auth-2"></script>
+    <script type="module" src="/static/js/components/admin.js?v=admin-password-toggle-1"></script>
 </body>
 
 </html>

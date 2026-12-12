@@ -70,6 +70,18 @@ export class AdminUI {
             event.preventDefault();
             this.login();
         });
+        byId('admin-password-toggle')?.addEventListener('click', event => {
+            const input = byId('admin-password');
+            const button = event.currentTarget;
+            if (!input || !button) return;
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+            button.setAttribute('aria-pressed', String(show));
+            button.title = show ? 'Hide password' : 'Show password';
+            button.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}" aria-hidden="true"></i>`;
+            globalThis.lucide?.createIcons();
+        });
         byId('admin-logout')?.addEventListener('click', () => this.logout());
         byId('admin-refresh')?.addEventListener('click', () => this.refresh());
     }
