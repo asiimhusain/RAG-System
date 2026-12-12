@@ -81,6 +81,10 @@ docker run --rm --env-file .env -e APP_DOCKER_LOOPBACK=true -p 127.0.0.1:8000:80
 
 If Docker reports a different bridge gateway address, set `APP_DOCKER_GATEWAY_IP` to that address. Keep the published host address at `127.0.0.1` for this local HTTP mode.
 
+Chat, Documents, and the app APIs are available without an owner login. The Admin Console still requires its configured username and password; file uploads, website indexing, and deletion stay Admin-only. Use HTTPS when exposing the app remotely.
+
+Anonymous visitors use shared backend chat and memory storage. Admins can review saved chat history in the Admin Console.
+
 Use the Admin page to add documents or approved websites. The Knowledge Base page is for browsing and filtering indexed content. New installations create empty storage directories automatically.
 
 ## Configuration
@@ -95,7 +99,7 @@ Configuration is read from environment variables or `.env`; `.env` must stay pri
 | `CHROMA_API_KEY`, `CHROMA_TENANT`, `CHROMA_DATABASE` | Chroma Cloud connection details. |
 | `DATA_DIR` | Root for generated uploads and application databases; defaults to the project `data/` folder. |
 | `PERF_LOCAL_EMBEDDING_PATH` | Optional path to a locally available Sentence Transformers model. |
-| `APP_ACCESS_PASSWORD`, `APP_ADMIN_PASSWORD` | Owner and administrator credentials. Configure strong unique values for remote deployments. |
+| `APP_ADMIN_USERNAME`, `APP_ADMIN_PASSWORD` | Credentials for the protected Admin Console. Set a strong unique password for remote deployments. |
 
 See `.env.example` for the full set of retrieval, memory, voice, ingestion, security, and performance options.
 
@@ -153,9 +157,9 @@ $image
 
 Then create the Container Apps environment and app in Azure Portal using the new subscription and resource group. Select the pushed ACR image shown by `$image`, enable HTTPS ingress on target port `8000`, and set maximum replicas to `1`. Configure the app's secrets/environment variables before exposing it:
 
-- Add `APP_ACCESS_PASSWORD` and `APP_ADMIN_PASSWORD` as secrets, each at least 16 characters.
+- Add `APP_ADMIN_PASSWORD` as a secret, at least 16 characters.
 - Add `OPENAI_API_KEY` and `JINA_API_KEY` as secrets for the default generation and embedding setup.
-- Set environment variables `APP_PRODUCTION=true`, `APP_ALLOW_LOCAL_UNAUTHENTICATED=false`, and `DATA_DIR=/app/data`.
+- Set environment variables `APP_PRODUCTION=true` and `DATA_DIR=/app/data`.
 - Mount an Azure Files share read/write at `/app/data` before using the app. This path stores uploads, the local Chroma index, and SQLite records.
 
 In the Container App, use its Storage mounts settings to connect an Azure Files share and mount it at `/app/data`. Azure Files data persists across container restarts; unmounted container storage is ephemeral. [Azure storage mount instructions](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts) describe the portal setup. After creating the new revision, check **Revisions and replicas** and confirm the latest revision is healthy and receives 100% of traffic. In multiple-revision mode, set the latest revision's traffic to 100% manually.

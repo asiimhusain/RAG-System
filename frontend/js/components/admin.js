@@ -267,9 +267,15 @@ export class AdminUI {
 
     async logout() {
         try {
-            await adminRequest('logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        } catch (_) { /* ignore */ }
+            await adminRequest('logout', { method: 'POST' });
+        } catch (error) {
+            this.message(error.message || 'Could not sign out. Please try again.', true);
+            return;
+        }
         this.message('');
+        this.chatSessions = [];
+        this.documents = [];
+        if (byId('admin-password')) byId('admin-password').value = '';
         this.showLogin(true);
     }
 

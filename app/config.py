@@ -16,13 +16,9 @@ class Settings(BaseSettings):
     CHROMA_DATABASE: str = "rag-system"
     CHROMA_MODE: Literal["local", "cloud"] = "local"
     CHROMA_SAFE_FAILOVER: bool = False  # Opt in after verifying both collections; writes are mirrored.
-    # Single-owner installation. Remote deployments must set a password.
     APP_PRODUCTION: bool = False
-    APP_ACCESS_USERNAME: str = "owner"
-    APP_ACCESS_PASSWORD: str = ""
     APP_ADMIN_USERNAME: str = "admin"
     APP_ADMIN_PASSWORD: str = ""  # Local-only development default is adminpass.
-    APP_ALLOW_LOCAL_UNAUTHENTICATED: bool = True
     # Opt in only when Docker publishes this container on host loopback.
     APP_DOCKER_LOOPBACK: bool = False
     APP_DOCKER_GATEWAY_IP: str = "172.17.0.1"
@@ -166,7 +162,6 @@ class Settings(BaseSettings):
     EVAL_SERVICE_PRICES: str = "{}"
 
     # Phase 12 security and reliability
-    SECURITY_READERS: str = "{}"
     SECURITY_RATE_LIMIT: bool = True
     SECURITY_API_PER_MINUTE: int = Field(default=240, ge=10, le=5000)
     SECURITY_QUERY_PER_MINUTE: int = Field(default=30, ge=1, le=1000)

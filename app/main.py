@@ -1,7 +1,5 @@
 import os
 import asyncio
-import base64
-import binascii
 import secrets
 import re
 import time
@@ -12,10 +10,10 @@ from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
-from app.api.routes import router, clear_knowledge_index, system_status, upload_document, upload_status, document_versions, delete_knowledge_document, ingest_website, get_sessions, delete_session
+from app.api.routes import router, clear_knowledge_index, system_status, upload_document, upload_status, document_versions, delete_knowledge_document, ingest_website, get_sessions, delete_session, knowledge_sources, create_knowledge_source, update_knowledge_source, sync_knowledge_source, delete_knowledge_source
 from app.config import settings
 from app.utils.logger import get_logger
-from app.core.security import Identity, _current, authenticate, reader_route_allowed, limiter, audit, identity
+from app.core.security import Identity, _current, limiter, audit
 from app.core.evaluation import QueryMonitoringMiddleware
 
 logger = get_logger(__name__)
@@ -36,10 +34,6 @@ def validate_production_settings():
     if not settings.APP_PRODUCTION:
         return
     errors = []
-    if len(settings.APP_ACCESS_PASSWORD.strip()) < 16:
-        errors.append("APP_ACCESS_PASSWORD must contain at least 16 characters")
-    if settings.APP_ALLOW_LOCAL_UNAUTHENTICATED:
-        errors.append("APP_ALLOW_LOCAL_UNAUTHENTICATED must be false")
     for flag in _PRODUCTION_SECURITY_FLAGS:
         if not getattr(settings, flag):
             errors.append(f"{flag} must be true")
@@ -154,20 +148,21 @@ def _is_loopback_request(request: Request) -> bool:
     return settings.APP_DOCKER_LOOPBACK and request.client.host == settings.APP_DOCKER_GATEWAY_IP
 
 @app.middleware("http")
-async def protect_owner_data(request: Request, call_next):
+async def protect_admin_console(request: Request, call_next):
     path=request.url.path;method=request.method
     admin_path=path.startswith("/admin/")
     admin_api=path.startswith("/admin/api/")
     private_api=path.startswith("/api/v1/") or admin_api
-    remote_protected=private_api or admin_path or path in {"/","/chat","/reader","/documents"}
+    remote_protected=private_api or admin_path or path in {"/","/admin","/chat","/reader","/documents"}
     public=path in {"/healthz","/admin","/admin/","/admin/api/login","/admin/api/logout"} or path.startswith("/static/")
-    actor=Identity("anonymous","anonymous")
+    actor=Identity("public","public")
     def reject(status,detail,event,headers=None):
         audit(event,path,status,actor)
         return JSONResponse({"detail":detail},status_code=status,headers={"Cache-Control":"no-store",**(headers or {})})
     loopback=_is_loopback_request(request)
-    # Remote credentials and private data must never travel over plain HTTP,
-    # even when APP_PRODUCTION was accidentally left disabled.
+    ip=request.client.host if request.client else "unknown"
+    # Keep remote application and Admin traffic encrypted, even if production
+    # mode was accidentally left disabled.
     if remote_protected and not loopback:
         if request.url.scheme != "https":
             return reject(426,"HTTPS is required for remote protected access","tls_required")
@@ -182,61 +177,33 @@ async def protect_owner_data(request: Request, call_next):
     if (settings.SECURITY_REQUIRE_HTTPS and not loopback and request.url.scheme=="https"
         and path=="/" and not bundled_assets_ready()):
         return reject(503,"Remote pages require the bundled frontend assets in frontend/css and frontend/vendor.","assets_required")
-    if not public:
-        if (settings.SECURITY_REQUIRE_HTTPS or admin_path) and not loopback and request.url.scheme!="https":
+    if not public and admin_path:
+        if not loopback and request.url.scheme!="https":
             return reject(426,"HTTPS is required for remote access","tls_required")
-        ip=request.client.host if request.client else "unknown"
-        # Limit credential attempts before expensive password derivation. Successful
-        # requests are limited separately by authenticated actor and operation.
         admin_password=settings.APP_ADMIN_PASSWORD
-        if admin_path:
-            if loopback and not settings.APP_PRODUCTION:
-                admin_password=admin_password or "adminpass"
-            elif len(admin_password.strip())<16 or admin_password=="adminpass":
-                return reject(503,"Remote admin access requires a strong APP_ADMIN_PASSWORD.","admin_disabled")
-        raw=request.headers.get("authorization","")
-        if admin_path and _valid_admin_session(request.cookies.get("rag_admin_session")):
-            actor=Identity(settings.APP_ADMIN_USERNAME)
-        elif raw:
-            if settings.SECURITY_RATE_LIMIT:
-                wait=limiter.check(("auth",ip),settings.SECURITY_AUTH_PER_MINUTE,60)
-                if wait:return reject(429,"Authentication rate limit exceeded","rate_limited",{"Retry-After":str(wait)})
-            if len(raw)<=4096:
-                try:
-                    scheme,value=raw.split(" ",1)
-                    username,password=base64.b64decode(value,validate=True).decode("utf-8").split(":",1)
-                    if scheme.lower()=="basic":
-                        if admin_path:
-                            if (secrets.compare_digest(username.encode(),settings.APP_ADMIN_USERNAME.encode()) and
-                                secrets.compare_digest(password.encode(),admin_password.encode())):
-                                actor=Identity(settings.APP_ADMIN_USERNAME)
-                        else:
-                            from starlette.concurrency import run_in_threadpool
-                            actor=await run_in_threadpool(authenticate,username,password) or actor
-                except (ValueError,UnicodeError,binascii.Error):pass
-        elif not admin_path and loopback and settings.APP_ALLOW_LOCAL_UNAUTHENTICATED and not settings.APP_ACCESS_PASSWORD:
-            actor=Identity(settings.APP_ACCESS_USERNAME)
-        if actor.role=="anonymous":
-            headers = None if admin_path else {"WWW-Authenticate": 'Basic realm="RAG", charset="UTF-8"'}
-            return reject(401,"Authentication required","auth_denied",headers)
-        if private_api and not loopback and not admin_path and actor.role=="owner" and len(settings.APP_ACCESS_PASSWORD.strip())<16:
-            return reject(503,"Remote owner access requires an APP_ACCESS_PASSWORD of at least 16 characters.","remote_security_denied")
-        # Basic auth is sent on every request. Do not count valid auth against
-        # the brute-force bucket (separate API rate limit handles valid traffic).
-        if raw and settings.SECURITY_RATE_LIMIT:
-            with limiter.lock:
-                key=("auth",ip)
-                if key in limiter.entries:
-                    t,n=limiter.entries[key];limiter.entries[key]=(t,max(0,n-1))
-        if actor.role=="reader" and not reader_route_allowed(path,method):
-            return reject(403,"This role cannot access this resource","role_denied")
-        if path in {"/api/v1/upload", "/api/v1/ingest-website"} and method=="POST":
-            return reject(403,"File and website indexing are only available through the Admin Console.","admin_only_denied")
-        if path.startswith("/api/v1/knowledge/documents/") and method=="DELETE":
-            return reject(403,"File deletion is only available through the Admin Console.","admin_only_denied")
-        if (settings.SECURITY_REQUIRE_HTTPS and not loopback and request.url.scheme=="https"
-            and path in {"/chat","/documents","/admin/"} and not bundled_assets_ready()):
-            return reject(503,"Protected remote pages require the bundled frontend assets in frontend/css and frontend/vendor.","assets_required")
+        if loopback and not settings.APP_PRODUCTION:
+            admin_password=admin_password or "adminpass"
+        elif len(admin_password.strip())<16 or admin_password=="adminpass":
+            return reject(503,"Remote admin access requires a strong APP_ADMIN_PASSWORD.","admin_disabled")
+        admin_authenticated=_valid_admin_session(request.cookies.get("rag_admin_session"))
+        if not admin_authenticated:
+            return reject(401,"Admin authentication required","auth_denied")
+        actor=Identity(settings.APP_ADMIN_USERNAME,"admin")
+    # Keep document and source management behind the Admin Console even though
+    # ordinary app pages and APIs are public.
+    if (path in {"/api/v1/upload", "/api/v1/ingest-website"} and method=="POST"):
+        return reject(403,"File and website indexing are only available through the Admin Console.","admin_only_denied")
+    if path.startswith("/api/v1/knowledge/documents/") and method=="DELETE":
+        return reject(403,"File deletion is only available through the Admin Console.","admin_only_denied")
+    if path=="/api/v1/knowledge/sources" and method in {"POST","PUT","DELETE"}:
+        return reject(403,"Website and source management are only available through the Admin Console.","admin_only_denied")
+    if path.startswith("/api/v1/knowledge/sources/") and method in {"POST","PUT","DELETE"}:
+        return reject(403,"Website and source management are only available through the Admin Console.","admin_only_denied")
+    if path.startswith("/api/v1/uploads/") and method=="GET":
+        return reject(403,"Upload status is only available through the Admin Console.","admin_only_denied")
+    if path=="/api/v1/sessions" or path.startswith("/api/v1/sessions/"):
+        return reject(403,"Chat history is only available through the Admin Console.","admin_only_denied")
+    if not public:
         if method not in {"GET","HEAD","OPTIONS"}:
             origin=request.headers.get("origin")
             if request.headers.get("sec-fetch-site")=="cross-site" or (origin and origin!=f"{request.url.scheme}://{request.url.netloc}"):
@@ -244,7 +211,8 @@ async def protect_owner_data(request: Request, call_next):
         if settings.SECURITY_RATE_LIMIT and private_api:
             category="query" if path in {"/api/v1/query","/api/v1/query/stream"} else "upload" if path in {"/api/v1/upload","/api/v1/ingest-website","/admin/api/upload","/admin/api/ingest-website"} else "api"
             limit={"query":settings.SECURITY_QUERY_PER_MINUTE,"upload":settings.SECURITY_UPLOAD_PER_MINUTE,"api":settings.SECURITY_API_PER_MINUTE}[category]
-            wait=limiter.check((actor.name,actor.role,category),limit,60)
+            key=(ip,actor.name,actor.role,category) if actor.role=="public" else (actor.name,actor.role,category)
+            wait=limiter.check(key,limit,60)
             if wait:return reject(429,"Request rate limit exceeded","rate_limited",{"Retry-After":str(wait)})
     if method in {"POST","PUT"} and private_api:
         try:length=int(request.headers.get("content-length","-1"))
@@ -300,7 +268,7 @@ def admin_login(req: AdminLoginRequest, request: Request):
         audit("auth_denied","/admin/api/login",401,Identity("anonymous","anonymous"))
         return JSONResponse({"detail":"Invalid admin username or password"},status_code=401,headers={"Cache-Control":"no-store"})
     token=_create_admin_session()
-    audit("admin_login","/admin/api/login",200,Identity(settings.APP_ADMIN_USERNAME))
+    audit("admin_login","/admin/api/login",200,Identity(settings.APP_ADMIN_USERNAME,"admin"))
     response=JSONResponse({"authenticated":True},headers={"Cache-Control":"no-store"})
     response.set_cookie("rag_admin_session",token,httponly=True,samesite="lax",secure=(request.url.scheme=="https"),path="/admin/",max_age=_ADMIN_SESSION_TTL)
     return response
@@ -322,6 +290,11 @@ app.add_api_route("/admin/api/documents",document_versions,methods=["GET"],inclu
 app.add_api_route("/admin/api/documents/{key}",delete_knowledge_document,methods=["DELETE"],include_in_schema=False)
 app.add_api_route("/admin/api/chat-history",get_sessions,methods=["GET"],include_in_schema=False)
 app.add_api_route("/admin/api/chat-history/{session_id}",delete_session,methods=["DELETE"],include_in_schema=False)
+app.add_api_route("/admin/api/knowledge-sources",knowledge_sources,methods=["GET"],include_in_schema=False)
+app.add_api_route("/admin/api/knowledge-sources",create_knowledge_source,methods=["POST"],status_code=201,include_in_schema=False)
+app.add_api_route("/admin/api/knowledge-sources/{source_id}",update_knowledge_source,methods=["PUT"],include_in_schema=False)
+app.add_api_route("/admin/api/knowledge-sources/{source_id}/sync",sync_knowledge_source,methods=["POST"],status_code=202,include_in_schema=False)
+app.add_api_route("/admin/api/knowledge-sources/{source_id}",delete_knowledge_source,methods=["DELETE"],include_in_schema=False)
 
 
 # Mount static frontend

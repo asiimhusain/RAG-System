@@ -4,8 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8000 \
     DATA_DIR=/app/data \
-    APP_PRODUCTION=true \
-    APP_ALLOW_LOCAL_UNAUTHENTICATED=false
+    APP_PRODUCTION=true
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libgomp1 \

@@ -36,7 +36,7 @@ from app.api.schemas import (
 from app.utils.logger import get_logger
 from app.core.performance import response_cache, response_key, retrieval_cache, rerank_cache, selected_model, configured_models, selected_profile
 from app.core.evaluation import EvaluationStore, benchmark, benchmark_summary, observe_answer
-from app.core.security import identity, reader_query_allowed, injection_signals, filter_evidence, redact, redact_value, StreamingRedactor, audit, audit_rows, provider_health, scan_file, ScanError
+from app.core.security import injection_signals, filter_evidence, redact, redact_value, StreamingRedactor, audit, audit_rows, provider_health, scan_file, ScanError
 from app.core.job_queue import JobQueue, QueueFull, run_job
 from app.core.provider_keys import embedding_api_keys
 
@@ -50,7 +50,6 @@ _retriever = None
 _generator = None
 _query_processor = None
 _chat_history = None
-_reader_histories = {}
 
 # Global in-memory cache for synthesized audio to make repeated voice playback instant (0ms)
 _TTS_AUDIO_CACHE = OrderedDict()
@@ -129,10 +128,6 @@ def experience_metadata(req):
 def enforce_query_security(req):
     if req.generation_model and req.generation_model not in configured_models():
         raise HTTPException(422,"Select a configured model.")
-    if identity().role=="reader" and req.generation_model:
-        raise HTTPException(403,"Model selection is owner-only.")
-    if identity().role=="reader" and req.document_ids:
-        raise HTTPException(403,"Multi-document selection is owner-only.")
     if req.document_ids and (req.external_tools or external_request(req.query)):
         raise HTTPException(422,"Document-specific searches do not use external tools.")
     if req.document_ids:
@@ -145,15 +140,9 @@ def enforce_query_security(req):
     elif req.research_mode=="deep":
         if req.top_k is None:req.top_k=30
         if req.top_n is None:req.top_n=min(10,req.top_k)
-        if req.architecture=="auto" and not req.document_ids and identity().role=="owner":req.architecture="multi_hop"
+        if req.architecture=="auto" and not req.document_ids:req.architecture="multi_hop"
     if req.top_k is not None and req.top_n is not None and req.top_n>req.top_k:
         raise HTTPException(422,"top_n cannot exceed top_k")
-    if not reader_query_allowed(req):
-        audit("document_scope_denied","/api/v1/query",403)
-        raise HTTPException(403,"Select an explicitly authorized knowledge base or document.")
-    if identity().role=="reader":
-        if req.external_tools or external_request(req.query):raise HTTPException(403,"External tools are not available to readers.")
-        req.architecture="hybrid";req.memory_mode="off"
     if settings.SECURITY_PII_MASKING and redact(req.query)!=req.query:
         audit("pii_masking_applied","/api/v1/query",200)
     if settings.SECURITY_PROMPT_SCREEN and injection_signals(req.query):
@@ -249,16 +238,6 @@ async def prepare_query(req, history):
     else:
         docs = []
     docs,blocked=filter_evidence(docs)
-    if identity().role=="reader":
-        # Independent authorization check at the generation boundary; even a
-        # malformed retriever response cannot be passed to the answer model.
-        f=req.filters
-        scoped=[d for d in docs if (d.get("metadata",{}).get("knowledge_base_id") or "default")==f.knowledge_base_id
-                and (not f.document_id or d.get("metadata",{}).get("document_id")==f.document_id)]
-        if len(scoped)!=len(docs):
-            audit("retrieval_scope_violation","/api/v1/query",403)
-            raise HTTPException(403,"Retrieved evidence failed the scope authorization check.")
-        docs=scoped
     if blocked:
         audit("retrieved_injection_blocked","/api/v1/query",200)
         if plan.architecture_answer is not None:plan.architecture_answer=None
@@ -297,13 +276,7 @@ async def prepare_query(req, history):
 
 def get_chat_history():
     global _chat_history
-    actor=identity()
     with _INIT_LOCK:
-        if actor.role=="reader":
-            path=settings.DB_DIR/("reader_"+actor.namespace+".db")
-            key=str(path)
-            if key not in _reader_histories:_reader_histories[key]=ChatHistoryManager(key)
-            return _reader_histories[key]
         if _chat_history is None:
             _chat_history = ChatHistoryManager()
         return _chat_history

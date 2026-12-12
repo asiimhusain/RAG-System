@@ -1,12 +1,9 @@
 """Server-side authorization, bounded screening, audit and passive health."""
 from __future__ import annotations
-import base64
 import hashlib
-import hmac
 import json
 import math
 import re
-import secrets
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -22,8 +19,8 @@ from app.config import settings
 
 @dataclass(frozen=True)
 class Identity:
-    name:str="owner"
-    role:str="owner"
+    name:str="public"
+    role:str="public"
     bases:tuple=()
     documents:tuple=()
     @property
@@ -32,59 +29,6 @@ class Identity:
 
 _current=ContextVar("rag_identity",default=Identity())
 def identity():return _current.get()
-
-def hash_password(password):
-    salt=secrets.token_hex(16);rounds=600000
-    result=hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),rounds).hex()
-    return f"pbkdf2_sha256${rounds}${salt}${result}"
-
-def check_password(password,encoded):
-    try:
-        method,rounds,salt,expected=encoded.split("$")
-        if method!="pbkdf2_sha256" or not 600000<=int(rounds)<=1000000 or len(salt)!=32 or len(expected)!=64:return False
-        result=hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),int(rounds)).hex()
-        return hmac.compare_digest(result,expected)
-    except (ValueError,AttributeError,TypeError):return False
-
-def reader_accounts():
-    try:
-        data=json.loads(settings.SECURITY_READERS)
-        if not isinstance(data,dict) or len(data)>50:return {}
-        result={}
-        for name,row in data.items():
-            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",name) or name==settings.APP_ACCESS_USERNAME or not isinstance(row,dict):continue
-            bases=row.get("bases",[]);docs=row.get("documents",[])
-            if not isinstance(bases,list) or not isinstance(docs,list) or len(bases)>100 or len(docs)>200:continue
-            valid_base=lambda v:isinstance(v,str) and re.fullmatch(r"(default|[a-f0-9]{32})",v) is not None
-            if not all(valid_base(b) for b in bases):continue
-            if not all(isinstance(d,dict) and valid_base(d.get("base_id")) and isinstance(d.get("document_id"),str) and re.fullmatch(r"[a-f0-9]{64}",d["document_id"]) for d in docs):continue
-            pw=row.get("password_hash")
-            if not isinstance(pw,str) or not pw.startswith("pbkdf2_sha256$"):continue
-            result[name]=(pw,Identity(name,"reader",tuple(sorted(set(bases))),tuple(sorted({(d["base_id"],d["document_id"]) for d in docs}))))
-        return result
-    except (ValueError,TypeError):return {}
-
-def authenticate(username,password):
-    if len(username)>128 or len(password)>1024:return None
-    if settings.APP_ACCESS_PASSWORD and hmac.compare_digest(username.encode(),settings.APP_ACCESS_USERNAME.encode()) and hmac.compare_digest(password.encode(),settings.APP_ACCESS_PASSWORD.encode()):
-        return Identity(settings.APP_ACCESS_USERNAME)
-    account=reader_accounts().get(username)
-    if account and check_password(password,account[0]):return account[1]
-    return None
-
-def reader_route_allowed(path,method):
-    if path in {"/reader","/chat","/api/v1/security/me"} and method=="GET":return True
-    if path in {"/api/v1/query","/api/v1/query/stream"} and method=="POST":return True
-    if path=="/api/v1/sessions" and method=="GET":return True
-    if re.fullmatch(r"/api/v1/sessions/[A-Za-z0-9_-]{1,128}/messages",path) and method=="GET":return True
-    if re.fullmatch(r"/api/v1/sessions/[A-Za-z0-9_-]{1,128}",path) and method in {"PUT","DELETE"}:return True
-    return False
-
-def reader_query_allowed(req,actor=None):
-    actor=actor or identity()
-    if actor.role=="owner":return True
-    f=req.filters
-    return bool(f and f.knowledge_base_id and (f.knowledge_base_id in actor.bases or (f.knowledge_base_id,f.document_id) in actor.documents))
 
 class RateLimiter:
     def __init__(self):
@@ -236,7 +180,7 @@ def scan_file(path,filename):
         if r.returncode!=0:raise ScanError("Antivirus rejected the file or could not scan it.")
 
 def tool_allowed(name):
-    return identity().role=="owner" and (settings.SECURITY_ALLOWED_TOOLS=="*" or name in {v.strip() for v in settings.SECURITY_ALLOWED_TOOLS.split(",") if v.strip()})
+    return identity().role in {"public","admin"} and (settings.SECURITY_ALLOWED_TOOLS=="*" or name in {v.strip() for v in settings.SECURITY_ALLOWED_TOOLS.split(",") if v.strip()})
 
 _health={};_health_lock=threading.Lock()
 def provider_observed(service,success,elapsed):
