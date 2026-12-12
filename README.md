@@ -102,6 +102,56 @@ Both folders are runtime data and are excluded from source control. To reset a l
 
 For production, point `DATA_DIR` at a persistent writable volume and keep regular backups. The local Chroma and SQLite stores are designed for a single application instance; do not share the same local data directory across multiple server instances. Using Chroma Cloud moves only vector storage to the cloud; SQLite data still needs a persistent local volume. Set `APP_PRODUCTION=true`, configure strong owner and administrator passwords, and review the production security settings in `.env.example` before exposing the app remotely.
 
+### First deployment to a new Azure account
+
+Install the Azure CLI from PowerShell, then close and reopen the terminal:
+
+```powershell
+winget install --exact --id Microsoft.AzureCLI
+```
+
+The CLI must be installed before `az login` will work. Then sign in to the new account and select the correct subscription:
+
+```powershell
+az login
+az account list --output table
+az account set --subscription "<subscription-id>"
+az extension add --name containerapp --upgrade
+```
+
+Start Docker Desktop and open PowerShell in the repository folder. Create a resource group and a new Azure Container Registry; ACR names must be globally unique and lowercase:
+
+```powershell
+$resourceGroup = "rag-system-rg"
+$location = "centralindia"
+$acrName = "<unique-lowercase-acr-name>"
+
+az group create --name $resourceGroup --location $location
+az acr create --resource-group $resourceGroup --name $acrName --sku Basic --admin-enabled false
+```
+
+Build and push the app image to that registry:
+
+```powershell
+$loginServer = az acr show --resource-group $resourceGroup --name $acrName --query loginServer --output tsv
+az acr login --name $acrName
+$tag = Get-Date -Format "yyyyMMdd-HHmmss"
+$image = "${loginServer}/rag-system:${tag}"
+
+docker build --platform linux/amd64 --tag $image .
+docker push $image
+$image
+```
+
+Then create the Container Apps environment and app in Azure Portal using the new subscription and resource group. Select the pushed ACR image shown by `$image`, enable HTTPS ingress on target port `8000`, and set maximum replicas to `1`. Configure the app's secrets/environment variables before exposing it:
+
+- Add `APP_ACCESS_PASSWORD` and `APP_ADMIN_PASSWORD` as secrets, each at least 16 characters.
+- Add `OPENAI_API_KEY` and `JINA_API_KEY` as secrets for the default generation and embedding setup.
+- Set environment variables `APP_PRODUCTION=true`, `APP_ALLOW_LOCAL_UNAUTHENTICATED=false`, and `DATA_DIR=/app/data`.
+- Mount an Azure Files share read/write at `/app/data` before using the app. This path stores uploads, the local Chroma index, and SQLite records.
+
+In the Container App, use its Storage mounts settings to connect an Azure Files share and mount it at `/app/data`. Azure Files data persists across container restarts; unmounted container storage is ephemeral. [Azure storage mount instructions](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts) describe the portal setup. After creating the new revision, check **Revisions and replicas** and confirm the latest revision is healthy and receives 100% of traffic. In multiple-revision mode, set the latest revision's traffic to 100% manually.
+
 ### Replace an existing Azure Container App image
 
 This repository includes a Docker image and a PowerShell deploy script for updating an existing Azure Container App. The script builds this checkout for Linux, pushes a uniquely tagged image to the existing Azure Container Registry, and updates the selected app container. It keeps the app's existing environment variables, secrets, and ingress settings, caps the app at one replica to match its local SQLite/Chroma storage, and routes all traffic to the newest revision when the app uses multiple-revision mode. The local `.env` file is excluded from the image; provider keys and passwords must already be configured in the Container App.
