@@ -5,8 +5,12 @@ data/
 data_seed/
 backups/
 node_modules/
+# Production images need the bundled frontend assets.
 frontend/vendor/
 frontend/css/tailwind.generated.css
+!frontend/vendor/
+!frontend/vendor/**
+!frontend/css/tailwind.generated.css
 __pycache__/
 .pytest_cache/
 .venv/

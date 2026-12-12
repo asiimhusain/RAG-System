@@ -102,12 +102,30 @@ Both folders are runtime data and are excluded from source control. To reset a l
 
 For production, point `DATA_DIR` at a persistent writable volume and keep regular backups. The local Chroma and SQLite stores are designed for a single application instance; do not share the same local data directory across multiple server instances. Using Chroma Cloud moves only vector storage to the cloud; SQLite data still needs a persistent local volume. Set `APP_PRODUCTION=true`, configure strong owner and administrator passwords, and review the production security settings in `.env.example` before exposing the app remotely.
 
+### Replace an existing Azure Container App image
+
+This repository includes a Docker image and a PowerShell deploy script for updating an existing Azure Container App. The script builds this checkout for Linux, pushes a uniquely tagged image to the existing Azure Container Registry, and updates the selected app container. It keeps the app's existing environment variables, secrets, and ingress settings, caps the app at one replica to match its local SQLite/Chroma storage, and routes all traffic to the newest revision when the app uses multiple-revision mode. The local `.env` file is excluded from the image; provider keys and passwords must already be configured in the Container App.
+
+Before running it, install Docker Desktop and Azure CLI, sign in with `az login`, and confirm the existing app can pull from the selected registry. The app must mount an Azure Files share over its `DATA_DIR` (default `/app/data`); the script checks for that mount and stops before pushing if it is missing. This protects the Chroma index, uploads, and SQLite records from being left on ephemeral container storage. The existing app's ingress target port should be `8000`; label-based revision mode must be switched to single or multiple revision mode first.
+
+Run from the repository root in PowerShell:
+
+```powershell
+.\scripts\deploy-azure.ps1 `
+  -ResourceGroup "<resource-group>" `
+  -ContainerAppName "<container-app-name>" `
+  -AcrName "<registry-name>"
+```
+
+If the app has multiple containers, also pass `-ContainerName "<rag-container-name>"`. The script prints the app URL after submitting the image update. Azure Container Apps stores data on a volume only when one is configured; its container-scoped storage is ephemeral. See [Azure Container Apps storage mounts](https://learn.microsoft.com/azure/container-apps/storage-mounts) for the Azure Files requirement.
+
 ## Project layout
 
 ```text
 app/                  FastAPI routes, retrieval, generation, storage, and security
 frontend/             Chat, Knowledge Base, Admin, and static assets
-scripts/              Evaluation command-line utilities
+scripts/              Evaluation utilities and Azure deploy script
+Dockerfile            Production container image
 data/                 Runtime uploads and generated databases (ignored by Git)
 requirements.txt      Python application dependencies
 ```
