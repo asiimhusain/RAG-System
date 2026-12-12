@@ -1,28 +1,26 @@
-import ApiService from '../services/api.js';
-import { Toast, ThemeManager, ConfirmModal } from './utils.js';
-import VoiceAssistant from './voice_assistant.js';
+import ApiService from '../services/api.js?v=response-duration-1';
+import { Toast, ThemeManager } from './utils.js';
+import VoiceAssistant from './voice_assistant.js?v=response-duration-1';
+import {ExperienceUI} from './experience.js';
 
-class ChatUI {
+// Use a distinct Sarvam persona from the Simran voice used by Voice Assistant.
+const READ_ALOUD_SPEAKER = 'ishita_enhi_companion';
+
+export class ChatUI {
     constructor() {
         this.chatBox = document.getElementById('chat-history');
         this.input = document.getElementById('chat-input');
         this.sendBtn = document.getElementById('send-btn');
         this.micBtn = document.getElementById('mic-btn');
         this.micPulse = document.getElementById('mic-pulse');
-        this.sessionsList = document.getElementById('sessions-list');
-        this.newChatBtn = document.getElementById('new-chat-btn');
-        this.activeChatTitle = document.getElementById('active-chat-title');
-
-        // Sidebar controls
-        this.sidebar = document.getElementById('sidebar');
-        this.sidebarToggle = document.getElementById('sidebar-toggle');
-        this.sidebarOverlay = document.getElementById('sidebar-overlay');
-        this.sidebarClose = document.getElementById('sidebar-close');
-
         this.isGenerating = false;
         this.recognition = null;
         this.isListening = false;
+        this.isDictationActive = false;
+        this.lastDictationValue = '';
+        this.resetDictationTranscript = () => {};
         this._renderScheduled = false;
+        this.loadingMessageSequence = 0;
 
         // Session states
         this.currentSessionId = null;
@@ -37,7 +35,7 @@ class ChatUI {
 
         this.sendBtn.addEventListener('click', () => this.handleSend());
         this.input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();
                 this.handleSend();
             }
@@ -50,199 +48,133 @@ class ChatUI {
             this.updateSendButtonState();
         });
 
-        this.newChatBtn.addEventListener('click', () => this.startNewChat());
-
-        // Sidebar Toggle Handlers
-        this.sidebarToggle.addEventListener('click', () => this.toggleSidebar());
-        this.sidebarClose.addEventListener('click', () => this.hideSidebarMobile());
-        this.sidebarOverlay.addEventListener('click', () => this.hideSidebarMobile());
 
         this.initSpeechRecognition();
-        this.initFileUpload();
-        this.initVoiceDropdown();
+        this.initVoiceControls();
+        this.initMemoryControls();
+        this.initAgentControls();
+        this.initKnowledgeFilters();
+        this.experience=new ExperienceUI(this);
         this._initVoiceAssistant();
         this.updateSendButtonState();
 
-        // Load existing sessions
-        await this.loadSessions();
     }
 
-    toggleSidebar() {
-        this.sidebar.classList.toggle('-translate-x-full');
-        this.sidebar.classList.toggle('collapsed');
-        if (window.innerWidth < 768) {
-            const isHidden = this.sidebarOverlay.classList.contains('hidden');
-            if (isHidden) {
-                this.sidebarOverlay.classList.remove('hidden');
-                setTimeout(() => this.sidebarOverlay.classList.remove('opacity-0'), 20);
-            } else {
-                this.hideSidebarMobile();
-            }
-        }
-    }
-
-    hideSidebarMobile() {
-        if (window.innerWidth < 768) {
-            this.sidebar.classList.add('-translate-x-full');
-            this.sidebarOverlay.classList.add('opacity-0');
-            setTimeout(() => this.sidebarOverlay.classList.add('hidden'), 300);
-        }
-    }
-
-    async loadSessions() {
+    async initKnowledgeFilters(){
+        const base=document.getElementById('filter-knowledge-base'),folder=document.getElementById('filter-knowledge-folder');
+        if(!base||!folder)return;
         try {
-            const sessions = await ApiService.getSessions();
-            this.sessionsList.innerHTML = '';
-
-            if (sessions.length === 0) {
-                this.sessionsList.innerHTML = `
-                    <div class="text-xs text-neutral-400 dark:text-neutral-500 text-center py-4">
-                        No previous chats
-                    </div>
-                `;
-                return;
-            }
-
-            sessions.forEach(session => {
-                const isActive = session.id === this.currentSessionId;
-                const item = document.createElement('div');
-                item.className = `session-item ${isActive ? 'active' : ''}`;
-                item.dataset.id = session.id;
-
-                item.innerHTML = `
-                    <div class="flex items-center gap-2 truncate flex-grow mr-2 select-none">
-                        <span class="truncate session-title">${session.title}</span>
-                    </div>
-                    <div class="session-actions flex-shrink-0">
-                        <button class="session-action-btn rename-btn" data-id="${session.id}" title="Rename chat">
-                            <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
-                        </button>
-                        <button class="session-action-btn delete-btn" data-id="${session.id}" title="Delete chat">
-                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                        </button>
-                    </div>
-                `;
-
-                // Add click handler to switch session
-                item.addEventListener('click', (e) => {
-                    // Ignore clicks on actions inside session item
-                    if (e.target.closest('.session-action-btn')) return;
-                    this.switchSession(session.id, session.title);
-                });
-
-                // Actions click listeners
-                const renameBtn = item.querySelector('.rename-btn');
-                renameBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    this.handleRenameSession(session.id, session.title);
-                });
-
-                const deleteBtn = item.querySelector('.delete-btn');
-                deleteBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    this.handleDeleteSession(session.id);
-                });
-
-                this.sessionsList.appendChild(item);
-            });
-
-            lucide.createIcons();
-        } catch (error) {
-            console.error('Failed to load chat sessions:', error);
-            Toast.show('Failed to load chat history', 'error');
-        }
+            const result=await ApiService.getKnowledgeBases();
+            const bases=result.bases||[];
+            const populate=()=>{
+                folder.replaceChildren();
+                const add=(value,label)=>{const o=document.createElement('option');o.value=value;o.textContent=label;folder.appendChild(o);};
+                add('','All folders');
+                const current=bases.find(b=>b.id===base.value);
+                if(current){add('__root__','Root only');for(const f of current.folders||[])add(f,f);}
+            };
+            for(const b of bases){const o=document.createElement('option');o.value=b.id;o.textContent=b.name;base.appendChild(o);}
+            base.addEventListener('change',populate);populate();
+        }catch(error){console.warn('Knowledge filters unavailable',error);}
     }
 
-    async switchSession(sessionId, title) {
-        if (this.isGenerating) return;
-        this.currentSessionId = sessionId;
-        this.activeChatTitle.textContent = title;
-        this.hideSidebarMobile();
-
-        // Mark session active in UI
-        document.querySelectorAll('.session-item').forEach(el => {
-            el.classList.toggle('active', el.dataset.id === sessionId);
+    initAgentControls() {
+        const dialog=document.getElementById('agent-tools-dialog');
+        if(!dialog)return;
+        document.getElementById('close-agent-tools')?.addEventListener('click',()=>dialog.close());
+        document.getElementById('agent-tools-btn')?.addEventListener('click',async()=>{
+            dialog.showModal();
+            const list=document.getElementById('agent-tools-list');
+            list.textContent='Loading tools...';
+            try {
+                const state=await ApiService.getAgentTools();
+                list.replaceChildren();
+                const add=(text)=>{const p=document.createElement('p');p.textContent=text;list.appendChild(p);};
+                add(state.enabled?'Agent enabled; up to '+state.max_steps+' tool steps.':'Agent disabled by server configuration.');
+                for(const tool of state.tools||[])add(tool.name+' ('+tool.role+'): '+tool.description);
+                const ext=state.external||{};
+                add('Web search: '+(ext.web_search?'configured':'unavailable')+' — try "Search web for ...".');
+                add('Website reader: '+(ext.website_hosts_configured?'allowlist configured':'requires host allowlist')+' — provide an HTTPS URL.');
+                add('Public JSON APIs: '+(ext.public_api_names?.join(', ')||'none configured')+' — try "Call API name".');
+            } catch(error){list.textContent=error.message;}
         });
-
-        // Set workspace state to active
-        const workspace = document.getElementById('chat-workspace');
-        workspace.classList.remove('state-initial');
-        workspace.classList.add('state-active');
-
-        // Clear log and load messages
-        this.chatBox.innerHTML = '';
-        const loadingId = this.appendLoading();
-
-        try {
-            const messages = await ApiService.getSessionMessages(sessionId);
-            document.getElementById(loadingId).remove();
-
-            messages.forEach(msg => {
-                this.appendMessage(msg.role, msg.content, msg.sources);
-            });
-        } catch (error) {
-            document.getElementById(loadingId).remove();
-            Toast.show('Failed to load messages', 'error');
-        }
     }
 
-    startNewChat() {
-        if (this.isGenerating) return;
-        this.currentSessionId = null;
-        this.chatBox.innerHTML = '';
-        this.activeChatTitle.textContent = 'New Chat';
-
-        const workspace = document.getElementById('chat-workspace');
-        workspace.classList.remove('state-active');
-        workspace.classList.add('state-initial');
-
-        // Remove active highlights
-        document.querySelectorAll('.session-item').forEach(el => el.classList.remove('active'));
-
-        this.hideSidebarMobile();
-        this.input.value = '';
-        this.input.style.height = 'auto';
-        this.updateSendButtonState();
+    takeExternalPermission() {
+        const control=document.getElementById('external-tools');
+        const allowed=control?.checked===true;
+        if(control)control.checked=false;
+        this.experience?.refreshSettingsIndicator();
+        return allowed;
     }
 
-    async handleRenameSession(sessionId, currentTitle) {
-        const newTitle = prompt('Rename this conversation:', currentTitle);
-        if (newTitle === null) return;
-        const trimmed = newTitle.trim();
-        if (!trimmed) return;
-
-        try {
-            await ApiService.renameSession(sessionId, trimmed);
-            if (this.currentSessionId === sessionId) {
-                this.activeChatTitle.textContent = trimmed;
-            }
-            const item = this.sessionsList.querySelector(`.session-item[data-id="${sessionId}"] .session-title`);
-            if (item) item.textContent = trimmed;
-            Toast.show('Conversation renamed', 'success');
-        } catch (error) {
-            Toast.show('Failed to rename conversation', 'error');
-        }
-    }
-
-    async handleDeleteSession(sessionId) {
-        const confirmed = await ConfirmModal.show({
-            title: 'Delete chat?',
-            message: 'This will permanently delete this conversation history.',
-            confirmText: 'Delete',
-            cancelText: 'Cancel'
+    initMemoryControls() {
+        const dialog=document.getElementById('memory-dialog');
+        if (!dialog) return;
+        const $=id=>document.getElementById(id);
+        $('manage-memory-btn')?.addEventListener('click',async()=>{
+            dialog.showModal();
+            try { const state=await ApiService.getMemorySettings();
+                $('memory-enabled').checked=state.enabled;
+                $('memory-cross-session').checked=state.cross_session;
+                $('memory-provider-info').textContent=state.remote_embeddings?'Dense memory embeddings enabled by server configuration.':'Local concept-based memory retrieval. No extra memory embedding provider calls.';
+                if (!state.available) $('memory-provider-info').textContent='Enhanced memory is disabled in server configuration.';
+                await this.loadMemoryItems(true);
+            } catch(error){Toast.show(error.message,'error');}
         });
+        $('close-memory-btn')?.addEventListener('click',()=>dialog.close());
+        $('save-memory-settings')?.addEventListener('click',async()=>{
+            try {await ApiService.saveMemorySettings($('memory-enabled').checked,$('memory-cross-session').checked);Toast.show('Memory settings saved','success');}
+            catch(error){Toast.show(error.message,'error');}
+        });
+        $('memory-preference-form')?.addEventListener('submit',async event=>{
+            event.preventDefault();
+            try {await ApiService.savePreference($('memory-preference-text').value.trim());$('memory-preference-text').value='';await this.loadMemoryItems(true);Toast.show('Preference saved','success');}
+            catch(error){Toast.show(error.message,'error');}
+        });
+        $('refresh-memory')?.addEventListener('click',()=>this.loadMemoryItems(true));
+        $('load-more-memory')?.addEventListener('click',()=>this.loadMemoryItems(false));
+        $('forget-chat-memory')?.addEventListener('click',async()=>{
+            if (!this.currentSessionId){Toast.show('Open a chat first','info');return;}
+            if (!window.confirm('Forget saved memory for this chat? The chat transcript will remain.'))return;
+            try {await ApiService.clearMemory(this.currentSessionId);await this.loadMemoryItems(true);Toast.show('Chat memory forgotten','success');}
+            catch(error){Toast.show(error.message,'error');}
+        });
+        $('clear-memory-all')?.addEventListener('click',async()=>{
+            if (!window.confirm('Forget all saved memory and preferences? Your chat transcripts will remain.'))return;
+            try {await ApiService.clearMemory();await this.loadMemoryItems(true);Toast.show('Memory cleared','success');}
+            catch(error){Toast.show(error.message,'error');}
+        });
+    }
 
-        if (!confirmed) return;
-
+    async loadMemoryItems(reset=true) {
+        const list=document.getElementById('memory-items');
+        const more=document.getElementById('load-more-memory');
+        if (!list || this.loadingMemory) return;
+        this.loadingMemory=true;
+        if (reset){this.memoryOffset=0;list.replaceChildren();}
         try {
-            await ApiService.deleteSession(sessionId);
-            if (this.currentSessionId === sessionId) {
-                this.startNewChat();
+            const result=await ApiService.listMemory(this.memoryOffset||0,50);
+            const items=result.items||[];
+            for (const item of items) {
+                const card=document.createElement('div');card.className='border rounded-xl p-3 break-words';
+                const label=document.createElement('p');label.className='text-xs opacity-75';label.textContent=item.kind==='preference'?'Saved preference':'Conversation episode';
+                const content=document.createElement('p');content.className='text-sm mt-1';content.textContent=item.text;
+                const details=document.createElement('p');details.className='text-xs opacity-75 mt-1';details.textContent=item.response?'Earlier reply (unverified): '+item.response:'';
+                const timestamp=document.createElement('p');timestamp.className='text-xs opacity-75';timestamp.textContent=item.created_at||'';
+                const button=document.createElement('button');button.type='button';button.className='border rounded-lg text-xs px-2 py-1 mt-2';button.textContent='Forget';
+                button.addEventListener('click',async()=>{
+                    if (!window.confirm('Forget this item and prevent it from being recalled?'))return;
+                    try {await ApiService.forgetMemoryItem(item.id);await this.loadMemoryItems(true);}
+                    catch(error){Toast.show(error.message,'error');}
+                });
+                card.append(label,content,details,timestamp,button);list.appendChild(card);
             }
-            await this.loadSessions();
-        } catch (error) {
-            console.error('Failed to delete conversation:', error);
-        }
+            this.memoryOffset=(this.memoryOffset||0)+items.length;
+            if (!this.memoryOffset)list.textContent='No saved memory.';
+            if (more)more.hidden=items.length<50;
+        } catch(error){Toast.show(error.message,'error');}
+        finally {this.loadingMemory=false;}
     }
 
     initSpeechRecognition() {
@@ -255,8 +187,17 @@ class ChatUI {
 
             let baseInputText = '';
             let currentInterim = '';
+            this.resetDictationTranscript = () => {
+                baseInputText = '';
+                currentInterim = '';
+                this.lastDictationValue = '';
+            };
 
             this.recognition.onstart = () => {
+                if (!this.isDictationActive) {
+                    this.recognition.stop();
+                    return;
+                }
                 this.isListening = true;
                 baseInputText = this.input.value ? this.input.value.trim() + ' ' : '';
                 currentInterim = '';
@@ -270,10 +211,24 @@ class ChatUI {
                 if (currentInterim) {
                     baseInputText += currentInterim + ' ';
                     this.input.value = baseInputText.trim();
+                    currentInterim = '';
                 }
+                this.lastDictationValue = this.input.value.trim();
                 this.micPulse.classList.add('hidden');
                 const micIcon = this.micBtn.querySelector('i');
                 if (micIcon) micIcon.classList.remove('mic-listening');
+                this.updateSendButtonState();
+
+                // Some browsers end dictation after a pause even in continuous mode.
+                if (this.isDictationActive) {
+                    clearTimeout(this.dictationRestartTimer);
+                    this.dictationRestartTimer = setTimeout(() => {
+                        if (!this.isDictationActive || this.isListening) return;
+                        try { this.recognition.start(); } catch (error) {
+                            if (error.name !== 'InvalidStateError') console.warn('Could not resume dictation:', error);
+                        }
+                    }, 250);
+                }
             };
 
             this.recognition.onresult = (event) => {
@@ -294,6 +249,7 @@ class ChatUI {
                 currentInterim = interimTranscript;
 
                 this.input.value = baseInputText + interimTranscript;
+                this.lastDictationValue = this.input.value.trim();
                 this.input.style.height = 'auto';
                 this.input.style.height = (this.input.scrollHeight) + 'px';
                 this.updateSendButtonState();
@@ -307,112 +263,80 @@ class ChatUI {
                 if (micIcon) micIcon.classList.remove('mic-listening');
 
                 if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                    this.isDictationActive = false;
+                    this.setDictationButtonState(false);
                     Toast.show('Microphone access blocked. Please allow microphone access in your browser.', 'error');
                 } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+                    this.isDictationActive = false;
+                    this.setDictationButtonState(false);
                     Toast.show('Speech recognition error: ' + event.error, 'error');
                 }
             };
 
-            // Mic button opens/toggles Voice Assistant Mode
-            this.micBtn.addEventListener('click', () => {
-                if (this.voiceAssistant) {
-                    if (this.voiceAssistant.active) {
-                        this.voiceAssistant.stop();
-                    } else {
-                        this.voiceAssistant.start();
-                    }
-                }
-            });
-        } else {
-            this.micBtn.addEventListener('click', () => {
-                if (this.voiceAssistant) {
-                    if (this.voiceAssistant.active) {
-                        this.voiceAssistant.stop();
-                    } else {
-                        this.voiceAssistant.start();
-                    }
-                }
-            });
+        }
+
+        this.micBtn.addEventListener('click', () => {
+            if (this.isDictationActive) {
+                this.stopDictation();
+            } else this.startDictation();
+        });
+    }
+
+    startDictation() {
+        if (!this.recognition) {
+            Toast.show('Speech recognition is not supported in this browser.', 'error');
+            return;
+        }
+        if (this.isDictationActive || this.isListening) return;
+        if (this.voiceAssistant?.active) this.voiceAssistant.stop();
+
+        // A new dictation session starts a fresh query if the field still holds
+        // the transcript produced by the previous dictation session.
+        if (this.lastDictationValue && this.input.value.trim() === this.lastDictationValue) {
+            this.input.value = '';
+            this.input.style.height = 'auto';
+            this.lastDictationValue = '';
+            this.resetDictationTranscript();
+            this.updateSendButtonState();
+        }
+
+        this.isDictationActive = true;
+        this.setDictationButtonState(true);
+        clearTimeout(this.dictationRestartTimer);
+        try {
+            this.recognition.start();
+            Toast.show('Dictate mode active. Speak to type.', 'info');
+        } catch (error) {
+            this.isDictationActive = false;
+            this.setDictationButtonState(false);
+            console.warn('Could not start dictation:', error);
+            Toast.show('Could not start dictation. Please try again.', 'error');
         }
     }
 
-    initFileUpload() {
-        this.attachBtn = document.getElementById('attach-file-btn');
-        this.fileInput = document.getElementById('file-upload-input');
-        this.fileBadge = document.getElementById('file-preview-badge');
-        this.fileNameSpan = document.getElementById('file-preview-name');
-        this.fileRemoveBtn = document.getElementById('file-remove-btn');
-        this.attachedFile = null;
-
-        if (this.attachBtn && this.fileInput) {
-            this.attachBtn.addEventListener('click', () => this.fileInput.click());
-            this.fileInput.addEventListener('change', async (e) => {
-                const file = e.target.files[0];
-                if (!file) return;
-                Toast.show(`Uploading ${file.name}...`, 'info');
-                try {
-                    const res = await ApiService.uploadDocument(file);
-                    this.attachedFile = {
-                        name: file.name,
-                        extracted_text: res.extracted_text || ""
-                    };
-                    if (this.fileNameSpan) this.fileNameSpan.textContent = file.name;
-                    if (this.fileBadge) this.fileBadge.classList.remove('hidden');
-                    Toast.show(`${file.name} attached & parsed!`, 'success');
-                } catch (err) {
-                    Toast.show(`Failed to upload ${file.name}: ${err.message}`, 'error');
-                }
-            });
-        }
-
-        if (this.fileRemoveBtn) {
-            this.fileRemoveBtn.addEventListener('click', () => {
-                this.attachedFile = null;
-                if (this.fileInput) this.fileInput.value = '';
-                if (this.fileBadge) this.fileBadge.classList.add('hidden');
-            });
+    stopDictation() {
+        this.isDictationActive = false;
+        this.setDictationButtonState(false);
+        clearTimeout(this.dictationRestartTimer);
+        if (this.recognition && this.isListening) {
+            try { this.recognition.stop(); } catch (error) {
+                console.warn('Could not stop dictation cleanly:', error);
+            }
         }
     }
 
-    initVoiceDropdown() {
-        this.voiceDropdownBtn = document.getElementById('voice-dropdown-btn');
-        this.voiceMenu = document.getElementById('voice-menu');
-        this.modeDictateBtn = document.getElementById('mode-dictate-btn');
-        this.modeVoiceBtn = document.getElementById('mode-voice-btn');
+    setDictationButtonState(active) {
+        this.micBtn.setAttribute('aria-label', active ? 'Stop Dictate' : 'Start Dictate');
+        this.micBtn.title = active ? 'Stop dictation' : 'Dictate';
+    }
 
-        if (this.voiceDropdownBtn && this.voiceMenu) {
-            this.voiceDropdownBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.voiceMenu.classList.toggle('hidden');
-            });
-
-            document.addEventListener('click', (e) => {
-                if (this.voiceMenu && !this.voiceMenu.contains(e.target) && e.target !== this.voiceDropdownBtn) {
-                    this.voiceMenu.classList.add('hidden');
-                }
-            });
-
-            if (this.modeDictateBtn) {
-                this.modeDictateBtn.addEventListener('click', () => {
-                    this.voiceMenu.classList.add('hidden');
-                    if (this.recognition) {
-                        if (this.isListening) this.recognition.stop();
-                        else this.recognition.start();
-                        Toast.show('Dictate mode active. Speak to type.', 'info');
-                    }
-                });
-            }
-
-            if (this.modeVoiceBtn) {
-                this.modeVoiceBtn.addEventListener('click', () => {
-                    this.voiceMenu.classList.add('hidden');
-                    if (this.voiceAssistant) {
-                        if (this.voiceAssistant.active) this.voiceAssistant.stop();
-                        else this.voiceAssistant.start();
-                    }
-                });
-            }
-        }
+    initVoiceControls() {
+        this.voiceAssistantBtn = document.getElementById('voice-assistant-btn');
+        this.voiceAssistantBtn?.addEventListener('click', () => {
+            if (this.isDictationActive) this.stopDictation();
+            if (this.voiceAssistant?.active) this.voiceAssistant.stop();
+            else this.voiceAssistant?.start();
+        });
     }
 
     _initVoiceAssistant() {
@@ -420,10 +344,14 @@ class ChatUI {
             onSessionCreated: (sessionId) => {
                 if (!this.currentSessionId) {
                     this.currentSessionId = sessionId;
-                    this.loadSessions();
                 }
             },
             currentSessionId: () => this.currentSessionId,
+            getFilters: () => this.getRetrievalFilters(),
+            getArchitecture: () => document.getElementById("rag-architecture")?.value || "auto",
+            getMemoryMode: () => document.getElementById("memory-mode")?.value || "auto",
+            getExternalTools: () => this.takeExternalPermission(),
+            getExperience: () => this.experience?.options(),
             onStateChange: (active) => {
                 const workspace = document.getElementById('chat-workspace');
                 if (workspace) {
@@ -431,60 +359,77 @@ class ChatUI {
                         workspace.classList.add('state-voice');
                     } else {
                         workspace.classList.remove('state-voice');
-                        // Synchronize and show all voice assistant messages in the main chat view
-                        if (this.currentSessionId) {
-                            this.switchSession(this.currentSessionId, this.activeChatTitle.textContent);
-                        }
                     }
                 }
+                if (this.voiceAssistantBtn) {
+                    this.voiceAssistantBtn.setAttribute('aria-label', active ? 'End Voice Assistant' : 'Start Voice Assistant');
+                    this.voiceAssistantBtn.title = active ? 'End Voice Assistant' : 'Voice Assistant';
+                }
             },
-            onMessageAdded: (role, content, sources) => {
+            onMessageAdded: (role, content, sources, analysis, messageId) => {
                 const workspace = document.getElementById('chat-workspace');
                 if (workspace && workspace.classList.contains('state-initial')) {
                     workspace.classList.remove('state-initial');
                     workspace.classList.add('state-active');
                 }
-                this.appendMessage(role, content, sources);
+                this.appendMessage(role, content, sources, true, analysis);
             }
         });
     }
 
     updateSendButtonState() {
         const text = this.input.value.trim();
-        if (this.sendBtn) this.sendBtn.disabled = (!text && !this.attachedFile) || this.isGenerating;
+        if (this.sendBtn) this.sendBtn.disabled = !text || this.isGenerating;
+    }
+
+    getRetrievalFilters() {
+        const filters = {};
+        for (const [key, id] of Object.entries({source_file:'filter-source-file', category:'filter-category',media_type:'filter-media-type',sheet:'filter-sheet',
+            page:'filter-page', version:'filter-version', date_from:'filter-date-from', date_to:'filter-date-to'})) {
+            const value = document.getElementById(id)?.value?.trim();
+            if (value) filters[key] = ['page','version'].includes(key) ? Number(value) : value;
+        }
+        const base=document.getElementById('filter-knowledge-base')?.value;
+        const folder=document.getElementById('filter-knowledge-folder')?.value;
+        if(base){filters.knowledge_base_id=base;if(folder)filters.folder=folder==='__root__'?'':folder;}
+        return filters;
     }
 
     async handleSend() {
         const text = this.input.value.trim();
-        if ((!text && !this.attachedFile) || this.isGenerating) return;
+        if (!text || this.isGenerating) return;
 
         // Immediately set isGenerating to prevent double-click race window
         this.isGenerating = true;
 
         let queryText = text;
-        let displayMessage = text;
-
-        if (this.attachedFile) {
-            const fileName = this.attachedFile.name;
-            const extracted = this.attachedFile.extracted_text || '';
-            queryText = `[Attached Document/Image: ${fileName}]\n${extracted ? '[Content Context]:\n' + extracted + '\n\n' : ''}User Question: ${text || 'Summarize and answer based on this uploaded file.'}`;
-            displayMessage = `📎 **${fileName}**\n\n${text || 'Uploaded file for analysis.'}`;
-
-            // Reset attachment state
-            this.attachedFile = null;
-            if (this.fileInput) this.fileInput.value = '';
-            if (this.fileBadge) this.fileBadge.classList.add('hidden');
+        let filters = this.experience?.replay?.filters ?? this.getRetrievalFilters();
+        const experience=this.experience?.options();
+        const replay=this.experience?.replay;
+        if(experience?.document_ids.length && (filters.source_file || filters.version || filters.document_id)){
+            this.isGenerating=false;Toast.show('Clear filename/version filters before using selected documents.','info');this.updateSendButtonState();return;
         }
-
+        if(experience?.document_ids.length && document.getElementById('external-tools')?.checked){
+            this.isGenerating=false;Toast.show('Selected-document queries cannot use external tools.','info');this.updateSendButtonState();return;
+        }
+        if ((filters.page !== undefined && (!Number.isInteger(filters.page) || filters.page < 1)) ||
+            (filters.version !== undefined && (!Number.isInteger(filters.version) || filters.version < 1 || !filters.source_file)) ||
+            (filters.date_from && filters.date_to && filters.date_from > filters.date_to)) {
+            this.isGenerating = false;
+            Toast.show('Check the page, version (with filename), and document date filters.', 'error');
+            this.updateSendButtonState();
+            return;
+        }
         // If Voice Assistant Mode is active, send typed query directly to Voice Assistant to process and speak
         if (this.voiceAssistant && this.voiceAssistant.active) {
             this.input.value = '';
             this.input.style.height = 'auto';
+            this.resetDictationTranscript();
             this.updateSendButtonState();
             if (this.voiceAssistant.recognition) {
                 try { this.voiceAssistant.recognition.abort(); } catch (e) { }
             }
-            this.voiceAssistant._processQuery(queryText);
+            this.voiceAssistant._processQuery(queryText, filters);
             this.isGenerating = false;
             return;
         }
@@ -498,8 +443,13 @@ class ChatUI {
 
         this.input.value = '';
         this.input.style.height = 'auto';
+        this.resetDictationTranscript();
         this.updateSendButtonState();
-        this.appendMessage('user', displayMessage);
+        this.appendMessage('user', text);
+        if(this.experience)this.experience.replay=null;
+        this.generationController=new AbortController();
+        const streamSignal=AbortSignal.any([this.generationController.signal,AbortSignal.timeout(240000)]);
+        this.experience?.setGeneratingControls(true);
 
         this.updateSendButtonState();
         this.sendBtn.innerHTML = '<i data-lucide="loader" class="w-5 h-5 animate-spin"></i>';
@@ -511,9 +461,8 @@ class ChatUI {
         msgDiv.id = aiMessageId;
         msgDiv.className = 'message-row assistant';
         msgDiv.innerHTML = `
-            <div class="message-avatar flex-shrink-0">AI</div>
             <div class="message-bubble prose dark:prose-invert">
-                <span class="stream-text"><div class="typing-indicator flex gap-1"><span></span><span></span><span></span></div></span>
+                <div class="stream-text answer-content"><div class="typing-indicator flex gap-1"><span></span><span></span><span></span></div></div>
             </div>
         `;
         this.chatBox.appendChild(msgDiv);
@@ -522,39 +471,88 @@ class ChatUI {
         const streamTextSpan = msgDiv.querySelector('.stream-text');
 
         let accumulatedAnswer = '';
+        let sources = [];
+        let queryAnalysis = null;
+        let renderTimer = null;
+        let renderFrame = null;
+        let lastRenderAt = 0;
+        let renderedThrough = 0;
+        let committedContent = null;
+        let pendingContent = null;
+        const stableBlockBoundary = text => {
+            let inCode = false, boundary = 0;
+            for (let i = 0; i < text.length; i++) {
+                if (text.startsWith('```', i)) { inCode = !inCode; i += 2; continue; }
+                if (!inCode && text[i] === '\n') {
+                    let next=i+1;
+                    if(text[next]==='\r')next++;
+                    while(text[next]===' '||text[next]==='\t')next++;
+                    if(text[next]==='\n'){boundary=next+1;i=next;}
+                }
+            }
+            return boundary;
+        };
+        const render = () => {
+            if (renderTimer !== null) clearTimeout(renderTimer);
+            if (renderFrame !== null) cancelAnimationFrame(renderFrame);
+            renderTimer = null;renderFrame = null;lastRenderAt=performance.now();
+            if (!committedContent) {
+                streamTextSpan.innerHTML = '';
+                committedContent = document.createElement('div');
+                pendingContent = document.createElement('div');
+                streamTextSpan.append(committedContent,pendingContent);
+            }
+            const boundary=stableBlockBoundary(accumulatedAnswer);
+            if(boundary>renderedThrough){
+                const template=document.createElement('template');
+                template.innerHTML=this.formatMarkdown(this.stripCitationMarkers(accumulatedAnswer.slice(renderedThrough,boundary)));
+                committedContent.append(template.content);
+                renderedThrough=boundary;
+            }
+            pendingContent.innerHTML=this.formatMarkdown(this.stripCitationMarkers(accumulatedAnswer.slice(renderedThrough)));
+            this.scrollToBottom(false);
+        };
+        const scheduleRender = () => {
+            if (renderTimer !== null || renderFrame !== null) return;
+            const interval=accumulatedAnswer.length>7000?100:50;
+            const delay=Math.max(0,interval-(performance.now()-lastRenderAt));
+            const paint=()=>{renderTimer=null;renderFrame=requestAnimationFrame(render);};
+            if(delay)renderTimer=setTimeout(paint,delay);
+            else renderFrame=requestAnimationFrame(render);
+        };
 
+        const responseStartedAt = performance.now();
         try {
             await ApiService.queryStream(
                 queryText,
                 this.currentSessionId,
                 null,
                 null,
-                async (metadata) => {
+                (metadata) => {
+                    sources = metadata.sources || [];
+                    queryAnalysis = metadata.query_analysis || null;
                     // onMetadata
                     if (!this.currentSessionId) {
                         this.currentSessionId = metadata.session_id;
-                        this.activeChatTitle.textContent = displayMessage.slice(0, 40) + (displayMessage.length > 40 ? '...' : '');
-                        await this.loadSessions();
                     }
                 },
                 (token) => {
                     // onToken
-                    if (accumulatedAnswer === '') {
-                        streamTextSpan.innerHTML = '';
-                    }
                     accumulatedAnswer += token;
-                    // Throttle DOM updates: batch render per animation frame (~16ms)
-                    if (!this._renderScheduled) {
-                        this._renderScheduled = true;
-                        requestAnimationFrame(() => {
-                            streamTextSpan.innerHTML = this.formatMarkdown(accumulatedAnswer);
-                            this.scrollToBottom();
-                            this._renderScheduled = false;
-                        });
-                    }
+                    // Batch short answers at 20 fps and long answers at 10 fps, synced to paint.
+                    scheduleRender();
                 },
                 () => {
                     // onDone
+                    render();
+                    const responseTimeMs = Number.isFinite(queryAnalysis?.response_time_ms)
+                        ? queryAnalysis.response_time_ms
+                        : performance.now() - responseStartedAt;
+                    queryAnalysis = {...(queryAnalysis || {}), response_time_ms: responseTimeMs};
+                    this.experience?.appendComparison(msgDiv,sources,queryAnalysis);
+                    this.appendResponseDuration(msgDiv,responseTimeMs);
+                    this.appendMessageActions(msgDiv, accumulatedAnswer);
+                    this.experience?.setGeneratingControls(false);
                     this.isGenerating = false;
                     this.updateSendButtonState();
                     this.sendBtn.innerHTML = '<i data-lucide="arrow-up" class="w-5 h-5"></i>';
@@ -562,29 +560,234 @@ class ChatUI {
                     this.scrollToBottom();
                 },
                 (error) => {
-                    // onError
-                    if (accumulatedAnswer === '') {
-                        streamTextSpan.innerHTML = 'Error generating response: ' + error.message;
-                    } else {
-                        streamTextSpan.innerHTML += '\n\n[Error: Stream disconnected - ' + error.message + ']';
-                    }
-                    Toast.show('Failed to connect to RAG backend', 'error');
+                    // onError: flush partial text and display a safe error message.
+                    render();
+                    const errorText = document.createElement('div');
+                    const stopped=this.generationController?.signal.aborted;
+                    errorText.textContent = stopped ? 'Generation stopped. A completed answer may already have been saved; reopen the chat to check.' : `Error generating response: ${error.message}`;
+                    this.experience?.setGeneratingControls(false);
+                    streamTextSpan.appendChild(errorText);
+                    if(!stopped)Toast.show('Failed to connect to RAG backend', 'error');
                     this.isGenerating = false;
                     this.updateSendButtonState();
                     this.sendBtn.innerHTML = '<i data-lucide="arrow-up" class="w-5 h-5"></i>';
                     lucide.createIcons();
+                },
+                streamSignal, filters, replay?.architecture || document.getElementById("rag-architecture")?.value || "auto", replay?.memoryMode || document.getElementById("memory-mode")?.value || "auto", (_messageId,_evaluation,_userMessageId,responseTimeMs)=>{
+                    if(Number.isFinite(responseTimeMs))queryAnalysis={...(queryAnalysis||{}),response_time_ms:responseTimeMs};
+                }, this.takeExternalPermission(),experience,event=>{
+                    if(!this.currentSessionId&&event.session_id){
+                        this.currentSessionId=event.session_id;
+                    }
                 }
             );
         } catch (error) {
-            streamTextSpan.innerHTML = 'Error generating response: ' + error.message;
+            if (renderTimer !== null) clearTimeout(renderTimer);
+            if (renderFrame !== null) cancelAnimationFrame(renderFrame);
+            renderTimer=null;renderFrame=null;
+            streamTextSpan.textContent = 'Error generating response: ' + error.message;
+            this.experience?.setGeneratingControls(false);
             this.isGenerating = false;
             this.updateSendButtonState();
             this.sendBtn.innerHTML = '<i data-lucide="arrow-up" class="w-5 h-5"></i>';
             lucide.createIcons();
-        }
+        } finally {this.generationController=null;}
     }
 
-    formatMarkdown(text) {
+    stripCitationMarkers(text = '') {
+        return String(text)
+            .replace(/\s*\[S[1-9]\d*\]/g, '')
+            .replace(/\s*\[S\d*$/g, '');
+    }
+
+    appendResponseDuration(messageNode, durationMs) {
+        if (!messageNode || !Number.isFinite(Number(durationMs)) || messageNode.querySelector('.response-duration')) return;
+        const bubble = messageNode.querySelector('.message-bubble');
+        if (!bubble) return;
+
+        let remaining = Math.max(0, Math.round(Number(durationMs) / 1000));
+        const hours = Math.floor(remaining / 3600);
+        remaining %= 3600;
+        const minutes = Math.floor(remaining / 60);
+        const seconds = remaining % 60;
+        const elapsed = hours
+            ? `${hours}h ${minutes}m ${seconds}s`
+            : minutes
+                ? `${minutes}m ${seconds}s`
+                : seconds ? `${seconds}s` : '<1s';
+
+        const details = document.createElement('details');
+        details.className = 'response-duration';
+        const summary = document.createElement('summary');
+        summary.setAttribute('aria-label', `Worked for ${elapsed}. Show timing details`);
+        const label = document.createElement('span');
+        label.textContent = `Worked for ${elapsed}`;
+        const chevron = document.createElement('i');
+        chevron.setAttribute('data-lucide', 'chevron-right');
+        chevron.setAttribute('aria-hidden', 'true');
+        summary.append(label, chevron);
+
+        const note = document.createElement('span');
+        note.className = 'response-duration-note';
+        note.textContent = 'Includes query planning, retrieval, and answer generation.';
+        details.append(summary, note);
+        bubble.prepend(details);
+        if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+    }
+
+    appendMessageActions(messageNode, text) {
+        if (!messageNode || messageNode.querySelector('.message-actions')) return;
+        const answer = this.stripCitationMarkers(text).trim();
+        if (!answer) return;
+
+        const actions = document.createElement('div');
+        actions.className = 'message-actions';
+        actions.setAttribute('aria-label', 'Answer actions');
+
+        const makeButton = (icon, label, onClick) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'message-action-button';
+            button.title = label;
+            button.setAttribute('aria-label', label);
+            button.innerHTML = `<i data-lucide="${icon}" aria-hidden="true"></i>`;
+            button.addEventListener('click', onClick);
+            actions.appendChild(button);
+            return button;
+        };
+
+        const copyAnswer = async (button) => {
+            try {
+                await navigator.clipboard.writeText(answer);
+                button.innerHTML = '<i data-lucide="check" aria-hidden="true"></i>';
+                button.title = 'Copied';
+                button.setAttribute('aria-label', 'Copied');
+                lucide.createIcons();
+                setTimeout(() => {
+                    if (!button.isConnected) return;
+                    button.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i>';
+                    button.title = 'Copy answer';
+                    button.setAttribute('aria-label', 'Copy answer');
+                    lucide.createIcons();
+                }, 1600);
+                return true;
+            } catch (error) {
+                Toast.show('Could not copy the answer. Check browser clipboard permissions.', 'error');
+                return false;
+            }
+        };
+
+        const copyButton = makeButton('copy', 'Copy answer', (event) => copyAnswer(event.currentTarget));
+        makeButton('volume-2', 'Read aloud', (event) => this.toggleReadAloud(event.currentTarget, answer));
+        makeButton('upload', 'Share answer', async () => {
+            if (navigator.share) {
+                try {
+                    await navigator.share({ title: 'RAG Pipeline answer', text: answer });
+                } catch (error) {
+                    if (error.name !== 'AbortError') Toast.show('Could not share the answer.', 'error');
+                }
+                return;
+            }
+            if (await copyAnswer(copyButton)) {
+                Toast.show('Sharing is unavailable here; answer copied instead.', 'info');
+            }
+        });
+
+        const bubble = messageNode.querySelector('.message-bubble');
+        if (bubble) bubble.appendChild(actions);
+        if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+    }
+
+    toggleReadAloud(button, text) {
+        if (this.activeReadAloudPlayback?.button === button) {
+            this.stopReadAloud();
+            return;
+        }
+        this.stopReadAloud();
+        const playback = {button, controller: new AbortController(), audio: null, request: null, url: null};
+        this.activeReadAloudPlayback = playback;
+        button.innerHTML = '<i data-lucide="volume-x" aria-hidden="true"></i>';
+        button.title = 'Stop reading';
+        button.setAttribute('aria-label', 'Stop reading');
+        lucide.createIcons();
+        this.playReadAloud(text, playback).catch(error => {
+            const shouldNotify = this.activeReadAloudPlayback === playback && error?.name !== 'AbortError';
+            this.stopReadAloud(playback);
+            if (shouldNotify) Toast.show('Could not read this answer. Check speech settings and try again.', 'error');
+        });
+    }
+
+    async playReadAloud(text, playback) {
+        const chunks = [];
+        let remaining = String(text).trim();
+        while (remaining.length > 2300) {
+            let splitAt = remaining.lastIndexOf('\n', 2300);
+            if (splitAt < 1200) splitAt = remaining.lastIndexOf('. ', 2300) + 1;
+            if (splitAt < 1200) splitAt = remaining.lastIndexOf(' ', 2300);
+            if (splitAt < 1) splitAt = 2300;
+            chunks.push(remaining.slice(0, splitAt).trim());
+            remaining = remaining.slice(splitAt).trim();
+        }
+        if (remaining) chunks.push(remaining);
+
+        for (const chunk of chunks) {
+            if (playback.controller.signal.aborted) return;
+            const request = await ApiService.fetchTTS(chunk, playback.controller.signal, READ_ALOUD_SPEAKER);
+            if (playback.controller.signal.aborted) {
+                request.cancel?.();
+                URL.revokeObjectURL(request.url);
+                return;
+            }
+            const audio = request.player || new Audio(request.url);
+            playback.request = request;
+            playback.audio = audio;
+            playback.url = request.url;
+
+            try {
+                await new Promise((resolve, reject) => {
+                    let settled = false;
+                    const finish = callback => {
+                        if (settled) return;
+                        settled = true;
+                        playback.controller.signal.removeEventListener('abort', onAbort);
+                        callback();
+                    };
+                    const onAbort = () => {
+                        audio.pause();
+                        finish(resolve);
+                    };
+                    const onError = () => finish(() => reject(new Error('Audio playback failed')));
+                    audio.addEventListener('ended', () => finish(resolve), {once: true});
+                    audio.addEventListener('error', onError, {once: true});
+                    playback.controller.signal.addEventListener('abort', onAbort, {once: true});
+                    request.done?.catch(onError);
+                    audio.play().catch(onError);
+                });
+            } finally {
+                if (playback.request === request) playback.request = null;
+                if (playback.audio === audio) playback.audio = null;
+                if (playback.url === request.url) playback.url = null;
+                URL.revokeObjectURL(request.url);
+            }
+        }
+        this.stopReadAloud(playback);
+    }
+
+    stopReadAloud(playback = this.activeReadAloudPlayback) {
+        if (!playback) return;
+        playback.controller?.abort();
+        playback.request?.cancel?.();
+        playback.audio?.pause();
+        if (playback.url) URL.revokeObjectURL(playback.url);
+        if (this.activeReadAloudPlayback === playback) this.activeReadAloudPlayback = null;
+        if (!playback.button?.isConnected) return;
+        playback.button.innerHTML = '<i data-lucide="volume-2" aria-hidden="true"></i>';
+        playback.button.title = 'Read aloud';
+        playback.button.setAttribute('aria-label', 'Read aloud');
+        lucide.createIcons();
+    }
+
+    formatMarkdown(text, structured = true) {
         // Simple code block and basic markdown formatter
         let workText = text;
         const fenceCount = (workText.match(/```/g) || []).length;
@@ -607,62 +810,144 @@ class ChatUI {
                     <div class="relative my-4">
                         <pre><div class="code-header">
                             <span>${language}</span>
-                            <button class="copy-btn" onclick="navigator.clipboard.writeText(this.getAttribute('data-code')).then(() => { this.innerText = 'Copied!'; setTimeout(() => this.innerHTML = '<i data-lucide=\\'copy\\' class=\\'w-3.5 h-3.5\\'></i> Copy code', 2000) })" data-code="${code.replace(/"/g, '&quot;')}">
+                            <button class="copy-btn" onclick="navigator.clipboard.writeText(this.getAttribute('data-code')).then(() => { this.innerText = 'Copied!'; setTimeout(() => this.innerHTML = '<i data-lucide=\\'copy\\' class=\\'w-3.5 h-3.5\\'></i> Copy code', 2000) })" data-code="${escapedCode.replace(/"/g, '&quot;')}">
                                 <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy code
                             </button>
                         </div><code>${escapedCode}</code></pre>
                     </div>
                 `;
             } else {
-                let formatted = part
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-                    .replace(/`(.*?)`/g, '<code class="px-1.5 py-0.5 bg-neutral-100 dark:bg-neutral-800 rounded font-mono text-sm">$1</code>')
-                    .replace(/\n/g, '<br/>');
-                return formatted;
+                const escape = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const escapeAttr = value => escape(value).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                const emphasis = value => escape(value)
+                    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+                    .replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>')
+                    .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+                // Work on raw text and escape each token before rendering. Never
+                // interpret model-supplied HTML or unsafe URL schemes as markup.
+                const inline = value => {
+                    const tokens = /(`[^`\n]+`|\[[^\]\n]+\]\([^\s<>\n]+\))/g;
+                    return value.split(tokens).map(piece => {
+                        if (piece.startsWith('`') && piece.endsWith('`'))
+                            return `<code class="inline-code">${escape(piece.slice(1, -1))}</code>`;
+                        if (structured) {
+                            const link = piece.match(/^\[([^\]\n]+)\]\(([^\s<>\n]+)\)$/);
+                            if (link && !/^S\d+$/.test(link[1]) && !/\[S\d+\]/.test(link[1])) {
+                                try {
+                                    const url = new URL(link[2]);
+                                    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password)
+                                        return `<a class="answer-link" href="${escapeAttr(url.href)}" target="_blank" rel="noopener noreferrer">${emphasis(link[1])}</a>`;
+                                } catch { /* Invalid or relative links stay plain text. */ }
+                            }
+                        }
+                        return emphasis(piece);
+                    }).join('');
+                };
+                if (!structured) return inline(part).replace(/\n/g, '<br/>');
+                const blocks = [];
+                let paragraph = [], list = null, quote = [];
+                const flushParagraph = () => {
+                    if (paragraph.length) blocks.push(`<p>${paragraph.map(inline).join(' ')}</p>`);
+                    paragraph = [];
+                };
+                const flushList = () => {
+                    if (list) blocks.push(`<${list.tag}${list.tag === 'ol' && list.start !== 1 ? ` start="${list.start}"` : ''}>${list.items.map(item => `<li>${inline(item)}</li>`).join('')}</${list.tag}>`);
+                    list = null;
+                };
+                const flushQuote = () => {
+                    if (quote.length) blocks.push(`<blockquote>${quote.map(inline).join('<br/>')}</blockquote>`);
+                    quote = [];
+                };
+                const tableSeparator = line => /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+                const tableCells = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+                const lines = part.replace(/\r\n?/g, '\n').split('\n');
+                for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+                    const raw = lines[lineIndex];
+                    const line = raw.trim();
+                    if (!line) { flushParagraph(); flushList(); flushQuote(); continue; }
+                    if (line.includes('|') && lineIndex + 1 < lines.length && tableSeparator(lines[lineIndex + 1].trim())) {
+                        flushParagraph(); flushList(); flushQuote();
+                        const headers = tableCells(line);
+                        const rows = [];
+                        lineIndex++;
+                        while (lineIndex + 1 < lines.length && lines[lineIndex + 1].trim() && lines[lineIndex + 1].includes('|')) {
+                            lineIndex++;
+                            rows.push(tableCells(lines[lineIndex]));
+                        }
+                        const renderRow = (cells, tag) => `<tr>${headers.map((_, i) => `<${tag}>${inline(cells[i] || '')}</${tag}>`).join('')}</tr>`;
+                        blocks.push(`<div class="answer-table-wrap"><table><thead>${renderRow(headers, 'th')}</thead><tbody>${rows.map(row => renderRow(row, 'td')).join('')}</tbody></table></div>`);
+                        continue;
+                    }
+                    const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+                    const boldHeading = line.match(/^\*\*([^*:\n]{2,75}):?\*\*:?$/);
+                    const item = line.match(/^(?:([-*+])|(\d+)[.)])\s+(.+)$/);
+                    if (heading || boldHeading) {
+                        flushParagraph(); flushList(); flushQuote();
+                        const level = heading ? Math.min(4, Math.max(2, heading[1].length)) : 3;
+                        blocks.push(`<h${level}>${inline(heading ? heading[2] : boldHeading[1])}</h${level}>`);
+                    } else if (item) {
+                        flushParagraph(); flushQuote();
+                        const tag = item[2] ? 'ol' : 'ul';
+                        if (list?.tag !== tag) { flushList(); list = {tag, start: Number(item[2] || 1), items: []}; }
+                        list.items.push(item[3]);
+                    } else if (/^>\s?/.test(line)) {
+                        flushParagraph(); flushList(); quote.push(line.replace(/^>\s?/, ''));
+                    } else if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
+                        flushParagraph(); flushList(); flushQuote(); blocks.push('<hr/>');
+                    } else if (list && /^\s{2,}/.test(raw)) {
+                        list.items[list.items.length - 1] += ' ' + line;
+                    } else {
+                        flushList(); flushQuote(); paragraph.push(line);
+                    }
+                }
+                flushParagraph(); flushList(); flushQuote();
+                return blocks.join('');
             }
         }).join('');
         return html;
     }
 
-    appendMessage(role, text, sources = []) {
+    appendMessage(role, text, sources = [], refresh = true, analysis = null) {
         const msgDiv = document.createElement('div');
         msgDiv.className = `message-row ${role === 'user' ? 'user' : 'assistant'}`;
 
-        const formatText = this.formatMarkdown(text);
+        const responseText = role === 'user' ? text : this.stripCitationMarkers(text);
+        const formatText = this.formatMarkdown(responseText, role !== 'user');
 
         if (role === 'user') {
             msgDiv.innerHTML = `
                 <div class="message-bubble">
                     ${formatText}
                 </div>
-                <div class="message-avatar flex-shrink-0">U</div>
             `;
         } else {
             msgDiv.innerHTML = `
-                <div class="message-avatar flex-shrink-0">AI</div>
                 <div class="message-bubble prose dark:prose-invert">
-                    ${formatText}
+                    <div class="answer-content">${formatText}</div>
                 </div>
             `;
         }
 
+        if (role !== 'user') {
+            this.experience?.appendComparison(msgDiv,sources,analysis);
+            this.appendResponseDuration(msgDiv,analysis?.response_time_ms);
+            this.appendMessageActions(msgDiv, text);
+        }
         this.chatBox.appendChild(msgDiv);
-        if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
-        this.scrollToBottom();
+        if (refresh) {
+            if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+            this.scrollToBottom();
+        }
+        return msgDiv;
     }
 
     appendLoading() {
-        const id = 'loading-' + Date.now();
+        const id = 'loading-' + ++this.loadingMessageSequence;
         const msgDiv = document.createElement('div');
         msgDiv.id = id;
         msgDiv.className = 'message-row assistant';
 
         msgDiv.innerHTML = `
-            <div class="message-avatar flex-shrink-0">AI</div>
             <div class="message-bubble flex items-center">
                 <div class="typing-indicator flex gap-1">
                     <span></span><span></span><span></span>
@@ -674,9 +959,9 @@ class ChatUI {
         return id;
     }
 
-    scrollToBottom() {
+    scrollToBottom(force = true) {
         const scrollContainer = document.getElementById('chat-history-scroll');
-        if (scrollContainer) {
+        if (scrollContainer && (force || scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight < 160)) {
             const scrollBehavior = this.isGenerating ? 'auto' : 'smooth';
             scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: scrollBehavior });
         }

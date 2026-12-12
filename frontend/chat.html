@@ -4,7 +4,7 @@
 <head>
     <script>
         (function () {
-            const saved = localStorage.getItem('theme');
+            const saved = localStorage.getItem('theme') || 'dark';
             const isDark = saved !== 'light';
             if (isDark) {
                 document.documentElement.classList.add('dark');
@@ -19,87 +19,50 @@
     </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RAG System</title>
-    <link class="favicon" rel="icon" type="image/svg+xml"
-        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🔍</text></svg>">
+    <title>RAG Pipeline by Asim Husain</title>
+    <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="/static/css/style.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="/static/css/style.css?v=response-duration-1" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
     </script>
 </head>
 
-<body class="antialiased h-screen flex overflow-hidden selection:bg-primary selection:text-white bg-[var(--bg-main)]">
+<body
+    class="chat-shell antialiased h-screen flex overflow-hidden selection:bg-primary selection:text-white bg-[var(--bg-main)]">
 
-    <!-- Sidebar Component (No border-r) -->
-    <aside id="sidebar"
-        class="w-66 w-[260px] h-full flex flex-col bg-neutral-50 dark:bg-[#121212] z-40 transition-transform duration-300 md:translate-x-0 md:static fixed inset-y-0 left-0 -translate-x-full">
-        <!-- Sidebar Header (No brain logo, has arrow-left instead) -->
-        <div class="p-4 flex items-center justify-between">
-            <a href="/" class="flex items-center gap-2 font-bold text-lg tracking-tight hover:opacity-80 transition">
-                <i data-lucide="arrow-left" class="w-5 h-5 text-primary"></i>
-                <span>R A G</span>
-            </a>
-            <!-- Mobile Close Button -->
-            <button id="sidebar-close"
-                class="md:hidden p-1.5 hover:bg-black/5 dark:hover:bg-white/5 rounded-lg transition">
-                <i data-lucide="x" class="w-5 h-5"></i>
-            </button>
-        </div>
-
-        <!-- New Chat Button -->
-        <div class="px-2.5 py-1.5">
-            <button id="new-chat-btn"
-                class="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-dashed border-[#d5d5d5] dark:border-[#3a3a3a] hover:bg-black/5 dark:hover:bg-white/5 transition font-medium text-xs">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-                <span>New chat</span>
-            </button>
-        </div>
-
-        <!-- Scrollable Sessions List -->
-        <div id="sessions-list" class="flex-grow overflow-y-auto px-2 py-2 space-y-1">
-            <!-- Sessions will be loaded here dynamically -->
-        </div>
-    </aside>
-
-    <!-- Mobile Sidebar Overlay -->
-    <div id="sidebar-overlay"
-        class="md:hidden fixed inset-0 bg-black/40 z-30 hidden transition-opacity duration-300 opacity-0"></div>
 
     <!-- Main Content Container -->
-    <div class="flex-grow h-full flex flex-col overflow-hidden relative bg-white dark:bg-[#171717]">
+    <div class="chat-main flex-grow h-full flex flex-col overflow-hidden relative">
         <!-- Top Bar -->
-        <div class="w-full z-20 flex-shrink-0">
-            <div class="px-4 sm:px-6 flex justify-between h-14 items-center">
-                <div class="flex items-center gap-2">
-                    <!-- Sidebar Toggle Button (collapses/opens sidebar) -->
-                    <button id="sidebar-toggle"
-                        class="p-2 hover:bg-black/5 dark:hover:bg-white/5 rounded-lg transition">
-                        <i data-lucide="menu" class="w-5 h-5"></i>
-                    </button>
-                    <!-- Hidden element to prevent chat.js selector crashes -->
-                    <span id="active-chat-title" class="hidden"></span>
-                </div>
-                <div class="flex items-center gap-4">
-                    <div
-                        class="hidden sm:flex items-center text-xs font-semibold px-3 py-1 rounded-full bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
-                        <span class="w-2 h-2 rounded-full bg-green-500 mr-2 animate-pulse"></span> ChromaDB Connected
+        <header class="chat-topbar w-full z-20 flex-shrink-0">
+            <div class="chat-topbar-inner">
+                <button id="theme-toggle" aria-label="Toggle theme" class="chat-icon-btn chat-theme-toggle">
+                    <i data-lucide="moon" class="w-4 h-4 dark:hidden"></i>
+                    <i data-lucide="sun" class="w-4 h-4 hidden dark:block"></i>
+                </button>
+                <div class="chat-topbar-left">
+                    <div class="chat-title-wrap">
+                        <span class="active-chat-title">R A G    P I P E L I N E</span>
                     </div>
-                    <!-- Data Button at its previous top-right position -->
-                    <a href="/documents"
-                        class="text-sm font-medium hover:text-primary flex items-center gap-1 transition">
-                        <i data-lucide="folder-open" class="w-4 h-4"></i> Data
-                    </a>
-                    <button id="theme-toggle" class="p-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition">
-                        <i data-lucide="moon" class="w-5 h-5 dark:hidden"></i>
-                        <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
-                    </button>
+                </div>
+                <div class="chat-topbar-right">
+                    <nav class="chat-top-tabs" aria-label="Workspace navigation">
+                        <button id="features-tab" type="button" aria-haspopup="dialog"
+                            aria-controls="features-dialog">Features</button>
+                        <button id="architecture-tab" type="button" aria-haspopup="dialog"
+                            aria-controls="architecture-dialog">Architecture</button>
+                        <a href="/documents">Knowledge Base</a>
+                        <a href="/admin/">Admin</a>
+                    </nav>
                 </div>
             </div>
-        </div>
+        </header>
 
-        <!-- Chat Workspace containing Scroll Area and Center/Bottom Input Group -->
+        <!-- Chat Window containing Scroll Area and Center/Bottom Input Group -->
         <div id="chat-workspace" class="state-initial flex-grow flex flex-col relative overflow-hidden">
 
             <!-- Chat History Scrollable Area -->
@@ -121,82 +84,60 @@
             <div id="center-group" class="w-full">
 
                 <!-- Initial Empty State -->
-                <div class="flex flex-col items-center justify-center p-8 text-center max-w-lg mx-auto"
-                    id="empty-state">
-                    <h2 class="text-3xl font-bold mb-2">How can I help you today?</h2>
+                <div class="chat-empty-state" id="empty-state">
+                    <h2>Ask me Anything.</h2>
                 </div>
 
                 <!-- Input Container with balanced rounded-2xl corners -->
                 <div id="input-container" class="w-full max-w-[832px] px-4 pb-8 relative mx-auto">
 
-                    <!-- Uploaded File Badge Preview -->
-                    <div id="file-preview-badge"
-                        class="hidden mb-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                        <i data-lucide="paperclip" class="w-3.5 h-3.5 text-primary"></i>
-                        <span id="file-preview-name" class="truncate max-w-xs">document.pdf</span>
-                        <button id="file-remove-btn" type="button"
-                            class="ml-1 p-0.5 hover:bg-neutral-200 dark:hover:bg-neutral-700 rounded-full transition">
-                            <i data-lucide="x" class="w-3.5 h-3.5 text-neutral-400 hover:text-red-500"></i>
-                        </button>
-                    </div>
-
-                    <!-- Hidden File Input (PDF, Word & TXT) -->
-                    <input type="file" id="file-upload-input" accept=".pdf,.docx,.doc,.txt" class="hidden">
-
-                    <div
-                        class="relative flex items-center bg-white dark:bg-[#212121] rounded-2xl border border-[#d0d0d0] dark:border-[#383838] shadow-[0_2px_10px_rgba(0,0,0,0.04)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.2)] focus-within:border-neutral-400 dark:focus-within:border-neutral-500 transition-all p-2 pl-4 pr-3 min-h-[52px]">
-
-                        <!-- Plus (+) Attachment Icon -->
-                        <button id="attach-file-btn" type="button"
-                            class="mr-2.5 p-1 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-colors flex items-center justify-center"
-                            title="Attach PDF, Word document, or TXT file">
-                            <i data-lucide="plus" class="w-5 h-5"></i>
-                        </button>
-
-                        <!-- Chat Input Textarea -->
-                        <textarea id="chat-input" rows="1" placeholder="Write a message..."
-                            class="flex-grow bg-transparent text-sm sm:text-base text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none resize-none max-h-52 py-1 styling-scrollbar overflow-y-auto block"></textarea>
-
-                        <!-- Right Control Group: Mic + Chevron Down (Reduced gap) -->
-                        <div class="flex items-center gap-0.5 ml-2 relative">
-                            <!-- Microphone Speech-to-Text Button -->
-                            <button id="mic-btn" type="button"
-                                class="p-1.5 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-all relative flex items-center justify-center"
-                                title="Voice Assistant">
-                                <i data-lucide="mic" class="w-5 h-5"></i>
-                                <span class="absolute inset-0 rounded-full bg-red-500/20 animate-ping hidden"
-                                    id="mic-pulse"></span>
-                            </button>
-
-                            <!-- Chevron Down Dropdown Toggle Button -->
-                            <button id="voice-dropdown-btn" type="button"
-                                class="p-1 text-neutral-400 dark:text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors flex items-center justify-center rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800">
-                                <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
-                            </button>
-
-                            <!-- Voice Menu Dropdown -->
-                            <div id="voice-menu"
-                                class="hidden absolute right-0 bottom-full mb-2 w-48 bg-white dark:bg-[#252525] border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-xl z-50 py-1.5 text-xs">
-                                <button id="mode-dictate-btn"
-                                    class="w-full px-3 py-2 flex items-center gap-2.5 text-left text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition">
-                                    <i data-lucide="mic" class="w-4 h-4 text-primary"></i>
-                                    <div>
-                                        <div class="font-semibold">Dictate</div>
-                                        <div class="text-[10px] text-neutral-400">Speech to text input</div>
-                                    </div>
-                                </button>
-                                <button id="mode-voice-btn"
-                                    class="w-full px-3 py-2 flex items-center gap-2.5 text-left text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition">
-                                    <i data-lucide="volume-2" class="w-4 h-4 text-emerald-500"></i>
-                                    <div>
-                                        <div class="font-semibold">Voice Mode</div>
-                                        <div class="text-[10px] text-neutral-400">Real-time voice assistant</div>
-                                    </div>
-                                </button>
+                    <div class="rag-composer" id="rag-composer">
+                        <div class="composer-toolbar">
+                            <div class="composer-tools">
+                                <button id="composer-menu-toggle" type="button"
+                                    class="composer-icon-button composer-add" aria-label="Open chat tools"
+                                    aria-controls="composer-menu" aria-expanded="false"
+                                    title="Open chat tools"><i data-lucide="plus" class="w-5 h-5"></i><span
+                                        id="composer-active-indicator" hidden></span></button>
+                                <div id="composer-menu" class="composer-menu" hidden>
+                                    <button id="document-picker-btn" type="button" aria-haspopup="dialog"
+                                        aria-label="Select indexed documents"><i data-lucide="files"
+                                            class="w-4 h-4"></i><span>Select documents</span><span
+                                            id="document-selection-label" class="composer-menu-meta">All</span></button>
+                                    <button id="open-research-settings" type="button" aria-haspopup="dialog"
+                                        aria-controls="retrieval-filters"><i data-lucide="sliders-horizontal"
+                                            class="w-4 h-4"></i><span>Research options</span><span
+                                            id="research-settings-dot" class="settings-dot" hidden></span></button>
+                                </div>
                             </div>
 
-                            <!-- Hidden Send Button for JS compatibility -->
-                            <button id="send-btn" class="hidden" type="button"></button>
+                            <textarea id="chat-input" aria-label="Message" rows="1" placeholder="Ask a question"
+                                class="composer-textarea"></textarea>
+
+                            <!-- Voice and message actions -->
+                            <div class="composer-submit">
+                                <!-- Dictation speech-to-text toggle -->
+                                <button id="mic-btn" type="button" aria-label="Start Dictate"
+                                    class="p-1.5 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-all relative flex items-center justify-center"
+                                    title="Dictate">
+                                    <i data-lucide="mic" class="w-5 h-5"></i>
+                                    <span class="absolute inset-0 rounded-full bg-red-500/20 animate-ping hidden"
+                                        id="mic-pulse"></span>
+                                </button>
+
+                                <!-- Voice Assistant toggle -->
+                                <button id="voice-assistant-btn" aria-label="Start Voice Assistant" type="button"
+                                    class="composer-voice-options" title="Voice Assistant">
+                                    <i data-lucide="audio-lines" class="w-5 h-5"></i>
+                                </button>
+
+                                <!-- Message actions -->
+                                <button id="send-btn" class="rag-send" type="button" aria-label="Send message"><i
+                                        data-lucide="arrow-up" class="w-5 h-5"></i></button><button id="stop-generation"
+                                    class="rag-send" type="button" hidden aria-label="Stop generation"
+                                    title="Stop generation"><i data-lucide="square" class="w-4 h-4"
+                                        fill="currentColor"></i></button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -205,9 +146,294 @@
 
         </div>
 
+        <footer class="chat-landing-footer">
+            <p>&copy;RAG Pipeline. Created by <a class="chat-landing-credit"
+                    href="https://www.asimhusain.me" target="_blank" rel="noopener noreferrer">Asim Husain</a>.</p>
+        </footer>
+
     </div>
 
-    <script type="module" src="/static/js/components/chat.js"></script>
+    <dialog id="architecture-dialog" class="architecture-dialog" aria-labelledby="architecture-title">
+        <section class="architecture-window">
+            <header class="architecture-window-header">
+                <div>
+                    <h2 id="architecture-title">RAG System Architecture</h2>
+                </div>
+                <button id="close-architecture" type="button" aria-label="Close architecture window">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </header>
+            <div class="architecture-graph-frame">
+                <svg id="architecture-svg" class="architecture-svg" viewBox="0 0 1561 536"
+                    role="group" aria-label="Interactive diagram of query planning, hybrid retrieval, evidence validation, ingestion, and storage"></svg>
+            </div>
+        </section>
+    </dialog>
+
+    <dialog id="features-dialog" class="resources-dialog" aria-labelledby="features-title">
+        <section class="resources-window">
+            <button id="close-features" class="resources-close" type="button" aria-label="Close features">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+            <header class="resources-header">
+                <h2 id="features-title">End-to-end RAG workspace</h2>
+                <p class="resources-subtitle">Plan smarter searches, check evidence, and work across a versioned knowledge base.</p>
+            </header>
+            <div class="resources-content">
+                <section class="resources-grid resources-grid--featured" aria-label="Featured capabilities">
+                    <article class="resource-card is-coral">
+                        <span class="resource-icon"><i data-lucide="brain"></i></span>
+                        <h3>Smart Query Understanding</h3>
+                        <p>Resolve follow-ups, identify question intent, and split complex requests into focused searches.</p>
+                    </article>
+                    <article class="resource-card is-green">
+                        <span class="resource-icon"><i data-lucide="shield-check"></i></span>
+                        <h3>Evidence-Aware Answers</h3>
+                        <p>Check answer claims against retrieved passages, surface gaps or conflicts, and avoid unsupported answers.</p>
+                    </article>
+                    <article class="resource-card is-amber">
+                        <span class="resource-icon"><i data-lucide="files"></i></span>
+                        <h3>Multiple-Document Analysis</h3>
+                        <p>Focus a question on selected files, or compare two documents side by side with evidence excerpts.</p>
+                    </article>
+                    <article class="resource-card is-green">
+                        <span class="resource-icon"><i data-lucide="library"></i></span>
+                        <h3>Versioned Knowledge Base</h3>
+                        <p>Browse indexed files, versions, folders, and metadata, then search and filter the library.</p>
+                    </article>
+                    <article class="resource-card is-cyan">
+                        <span class="resource-icon"><i data-lucide="audio-lines"></i></span>
+                        <h3>Voice Assistant</h3>
+                        <p>Ask questions aloud, use voice input, and listen to generated responses.</p>
+                    </article>
+                </section>
+                <section id="more-features" class="resources-more" aria-label="More workspace features" hidden>
+                    <div class="resources-grid resources-grid--details">
+                        <article class="resource-card is-green">
+                            <span class="resource-icon"><i data-lucide="zap"></i></span>
+                            <h3>Hybrid Retrieval</h3>
+                            <p>Combine semantic and keyword search with metadata filters, diversity controls, and optional reranking.</p>
+                        </article>
+                        <article class="resource-card is-coral">
+                            <span class="resource-icon"><i data-lucide="sliders-horizontal"></i></span>
+                            <h3>Retrieval &amp; Model Controls</h3>
+                            <p>Select an available retrieval architecture, model, and research mode.</p>
+                        </article>
+                        <article class="resource-card is-green">
+                            <span class="resource-icon"><i data-lucide="list-checks"></i></span>
+                            <h3>Focused Search &amp; Comparison</h3>
+                            <p>Select up to five files for focused questions, or compare exactly two selected documents.</p>
+                        </article>
+                        <article class="resource-card is-amber">
+                            <span class="resource-icon"><i data-lucide="list-filter"></i></span>
+                            <h3>Metadata Filters</h3>
+                            <p>Narrow search by file, folder, version, date, page, or category.</p>
+                        </article>
+                        <article class="resource-card is-coral">
+                            <span class="resource-icon"><i data-lucide="mic"></i></span>
+                            <h3>Voice Input</h3>
+                            <p>Dictate a question directly into the chat composer.</p>
+                        </article>
+                        <article class="resource-card is-green">
+                            <span class="resource-icon"><i data-lucide="brain"></i></span>
+                            <h3>Conversation Memory</h3>
+                            <p>Save preferences and, when enabled, recall relevant earlier conversations.</p>
+                        </article>
+                        <article class="resource-card is-amber">
+                            <span class="resource-icon"><i data-lucide="bot"></i></span>
+                            <h3>Agentic RAG &amp; Tools</h3>
+                            <p>Run supported multi-step tasks with permission-gated external tools.</p>
+                        </article>
+                        <article class="resource-card is-cyan">
+                            <span class="resource-icon"><i data-lucide="upload"></i></span>
+                            <h3>Content Ingestion</h3>
+                            <p>Admins upload supported files and index approved HTTPS websites.</p>
+                        </article>
+                        <article class="resource-card is-coral">
+                            <span class="resource-icon"><i data-lucide="chart-column"></i></span>
+                            <h3>Admin Console</h3>
+                            <p>Monitor vector-store health, embedding model, and indexed content.</p>
+                        </article>
+                        <article class="resource-card is-green">
+                            <span class="resource-icon"><i data-lucide="database"></i></span>
+                            <h3>Knowledge Base Management</h3>
+                            <p>Review indexed content and versions; admins manage uploads and knowledge-base resets.</p>
+                        </article>
+                        <article class="resource-card is-amber">
+                            <span class="resource-icon"><i data-lucide="workflow"></i></span>
+                            <h3>Interactive Architecture</h3>
+                            <p>Explore the RAG data flow, highlight connections, and move nodes.</p>
+                        </article>
+                    </div>
+                </section>
+                <div class="resources-footer">
+                    <button id="features-learn-more" class="resources-learn-more" type="button"
+                        aria-expanded="false" aria-controls="more-features">
+                        <span>Learn more</span><i data-lucide="chevron-right" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </section>
+    </dialog>
+
+    <dialog id="retrieval-filters" class="rag-dialog composer-settings" aria-labelledby="settings-title">
+        <div class="rag-dialog-heading">
+            <div>
+                <h2 id="settings-title">Research settings</h2>
+                <p class="settings-caption">Fine-tune retrieval, context and permissions. Changes apply to the next
+                    message.</p>
+            </div><button id="close-research-settings" type="button" aria-label="Close research settings"><i
+                    data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+
+
+        <div class="settings-grid">
+            <label class="min-w-0">Research mode<select id="research-mode"
+                    class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
+                    <option value="fast" selected>Fast</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="deep">Deep Research</option>
+                </select></label>
+            <label class="min-w-0">Generation model<select id="generation-model"
+                    class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
+                    <option value="">Automatic</option>
+                </select></label>
+            <label class="min-w-0">Memory<select id="memory-mode"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1">
+                    <option value="auto">Use saved settings</option>
+                    <option value="session">This chat only</option>
+                    <option value="global">Include earlier chats</option>
+                    <option value="off">Do not recall or save</option>
+                </select></label>
+            <label class="min-w-0">Architecture<select id="rag-architecture"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1">
+                    <option value="auto">Automatic</option>
+                    <option value="hybrid">Hybrid</option>
+                    <option value="self_rag">Self-RAG</option>
+                    <option value="corrective_rag">Corrective RAG</option>
+                    <option value="adaptive_rag">Adaptive RAG</option>
+                    <option value="agentic_rag">Agentic RAG</option>
+                    <option value="graph_rag">GraphRAG</option>
+                    <option value="raptor">RAPTOR</option>
+                    <option value="multi_hop">Multi-Hop</option>
+                    <option value="fusion_rag">Fusion RAG</option>
+                    <option value="sql_rag">SQL RAG</option>
+                    <option value="temporal_rag">Temporal RAG</option>
+                </select></label>
+            <label class="min-w-0">Media<select id="filter-media-type"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1">
+                    <option value="">Any</option>
+                    <option value="text">Text</option>
+                    <option value="pdf">Pdf</option>
+                    <option value="spreadsheet">Spreadsheet</option>
+                    <option value="presentation">Presentation</option>
+                    <option value="audio">Audio</option>
+                    <option value="video">Video</option>
+                    <option value="website">Website</option>
+                    <option value="code">Code</option>
+                    <option value="repository">Repository</option>
+                </select></label>
+            <label class="min-w-0">Knowledge base<select id="filter-knowledge-base"
+                    class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
+                    <option value="">All bases</option>
+                </select></label>
+            <label class="min-w-0">Knowledge folder<select id="filter-knowledge-folder"
+                    class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
+                    <option value="">All folders</option>
+                </select></label>
+            <label class="min-w-0">Filename<input id="filter-source-file" maxlength="255" placeholder="e.g. policy.pdf"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
+            <label class="min-w-0">Category<input id="filter-category" maxlength="100" placeholder="e.g. policy"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
+            <label class="min-w-0">Version (requires filename)<input id="filter-version" type="number" min="1" step="1"
+                    placeholder="Latest"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
+            <label class="min-w-0">Worksheet<input id="filter-sheet" maxlength="255" placeholder="Any"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
+            <label class="min-w-0">PDF page<input id="filter-page" type="number" min="1" step="1" placeholder="Any"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
+            <label class="min-w-0">Document date from<input id="filter-date-from" type="date"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
+            <label class="min-w-0">Document date to<input id="filter-date-to" type="date"
+                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
+        </div>
+        <div class="settings-permissions"><label class="flex items-start gap-2 text-xs mb-2"><input id="external-tools"
+                    type="checkbox" class="mt-0.5"><span>Allow external tools for the next query. Explicit web searches
+                    send your search text to Jina. Website and API tools perform read-only public
+                    requests.</span></label>
+            <button id="agent-tools-btn" type="button" class="settings-secondary-action">Agent tools</button>
+            <button id="manage-memory-btn" type="button" class="settings-secondary-action">Manage memory</button>
+        </div>
+        <div class="settings-footer"><button id="done-research-settings" type="button">Done</button></div>
+    </dialog>
+
+    <dialog id="document-picker" class="rag-dialog" aria-labelledby="document-picker-title">
+        <div class="rag-dialog-heading">
+            <h2 id="document-picker-title">Select indexed documents</h2><button type="button"
+                id="close-document-picker">Close</button>
+        </div>
+        <p>Choose up to five managed document versions. Compare exactly two side by side. Selected documents use scoped
+            hybrid retrieval without memory or external tools.</p>
+        <label class="document-picker-search">Search <input id="document-picker-search" type="search"
+                placeholder="Filename or knowledge base"></label>
+        <div id="document-picker-list" class="rag-picker-list"></div>
+        <label><input type="checkbox" id="compare-documents"> Side-by-side comparison (two documents)</label>
+        <div class="rag-dialog-heading"><button type="button" id="clear-document-picker">Clear selection</button><button
+                type="button" id="apply-document-picker">Apply selection</button></div>
+    </dialog>
+    <dialog id="evidence-preview" class="rag-dialog">
+        <div class="rag-dialog-heading">
+            <h2 id="evidence-preview-title">Source preview</h2><button type="button"
+                id="close-evidence-preview">Close</button>
+        </div>
+        <div id="evidence-preview-content"></div>
+        <button id="preview-next" type="button" hidden>Show more indexed passages</button>
+    </dialog>
+    <dialog id="agent-tools-dialog"
+        class="rounded-2xl border bg-[var(--bg-main)] text-[var(--text-main)] w-[min(95vw,640px)] max-h-[85vh] p-5 overflow-y-auto">
+        <div class="flex items-center justify-between gap-3 mb-3">
+            <h2 class="text-xl font-semibold">Agent tools</h2><button id="close-agent-tools" type="button"
+                class="border rounded-lg px-3 py-1.5">Close</button>
+        </div>
+        <p class="text-sm mb-3">Select Agentic RAG under Advanced settings for multi-step tool execution. External tools
+            need explicit permission and a matching request.</p>
+        <div id="agent-tools-list" class="space-y-2 text-sm" aria-live="polite"></div>
+    </dialog>
+    <dialog id="memory-dialog"
+        class="rounded-2xl border bg-[var(--bg-main)] text-[var(--text-main)] w-[min(95vw,640px)] max-h-[85vh] p-5 overflow-y-auto">
+        <div class="flex items-center justify-between gap-3 mb-3">
+            <h2 class="text-xl font-semibold">Conversation memory</h2>
+            <button id="close-memory-btn" type="button" class="border rounded-lg px-3 py-1.5">Close</button>
+        </div>
+        <p class="text-sm mb-3">Manage saved episodes and preferences. Forgetting memory does not delete the chat
+            transcript, but prevents it from being recalled again.</p>
+        <div class="space-y-2 border rounded-xl p-3 mb-4">
+            <label class="flex items-center gap-2"><input type="checkbox" id="memory-enabled"> Enable memory</label>
+            <label class="flex items-center gap-2"><input type="checkbox" id="memory-cross-session"> Recall episodes
+                from other chats automatically</label>
+            <p id="memory-provider-info" class="text-xs opacity-80"></p>
+            <button id="save-memory-settings" type="button" class="border rounded-lg px-3 py-1.5">Save settings</button>
+        </div>
+        <form id="memory-preference-form" class="flex flex-wrap gap-2 mb-4">
+            <input type="text" id="memory-preference-text" maxlength="500" required
+                placeholder="e.g. Prefer concise answers" aria-label="New saved preference"
+                class="flex-1 min-w-0 bg-transparent border rounded-lg px-3 py-2">
+            <button type="submit" class="border rounded-lg px-3 py-2">Save preference</button>
+        </form>
+        <div class="flex flex-wrap gap-2 mb-3">
+            <button id="forget-chat-memory" type="button" class="border rounded-lg px-3 py-1.5 text-sm">Forget this
+                chat</button>
+            <button id="clear-memory-all" type="button"
+                class="border rounded-lg px-3 py-1.5 text-sm text-red-500">Forget all memory</button>
+            <button id="refresh-memory" type="button" class="border rounded-lg px-3 py-1.5 text-sm">Refresh</button>
+        </div>
+        <div id="memory-items" class="space-y-2" aria-live="polite"></div>
+        <button id="load-more-memory" type="button" class="border rounded-lg px-3 py-1.5 mt-3">Load more</button>
+    </dialog>
+
+    <script type="module" src="/static/js/components/architecture.js?v=rag-system-map-1"></script>
+    <script type="module" src="/static/js/components/features.js?v=rag-features-1"></script>
+    <script type="module" src="/static/js/components/chat.js?v=response-duration-1"></script>
 </body>
 
 

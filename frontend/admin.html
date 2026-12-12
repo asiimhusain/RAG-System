@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <script>
+        (function () {
+            const saved = localStorage.getItem('theme') || 'dark';
+            const isDark = saved !== 'light';
+            if (isDark) {
+                document.documentElement.classList.add('dark');
+                document.documentElement.style.backgroundColor = '#171717';
+                document.documentElement.style.colorScheme = 'dark';
+            } else {
+                document.documentElement.classList.remove('dark');
+                document.documentElement.style.backgroundColor = '#ffffff';
+                document.documentElement.style.colorScheme = 'light';
+            }
+        })();
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin · RAG PIPELINE</title>
+    <link rel="icon" href="/static/css/favicon.svg">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="/static/css/style.css?v=chat-history-1" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
+    </script>
+</head>
+
+<body class="antialiased min-h-screen bg-[var(--bg-main)]">
+    <nav id="admin-navbar" class="app-header" hidden>
+        <a href="/" class="brand"><span class="brand-mark">R</span> RAG PIPELINE</a>
+        <div class="workspace-nav">
+            <a href="/">Chat</a>
+            <a href="/documents">Knowledge Base</a>
+            <a href="/admin/" aria-current="page">Admin</a>
+        </div>
+    </nav>
+
+    <div id="admin-boot-state" class="adm-boot-state" role="status" aria-live="polite">
+        <span class="adm-boot-spinner" aria-hidden="true"></span>
+        <span>Connecting to the workspace…</span>
+    </div>
+
+    <!-- Centered Admin Login View -->
+    <section id="admin-login-view" class="admin-login-wrap" hidden>
+        <a href="/" class="docs-back-link admin-login-back" aria-label="Back to Chat Window">
+            <i data-lucide="arrow-left" aria-hidden="true"></i>
+            <span>B A C K</span>
+        </a>
+        <div class="admin-login-box">
+            <h1 class="admin-login-title">Admin Login</h1>
+            <form id="admin-login-form" class="admin-login-form">
+                <input id="admin-username" type="text" required autocomplete="username" placeholder="Username"
+                    aria-label="Username">
+                <input id="admin-password" type="password" required autocomplete="current-password"
+                    placeholder="Password" aria-label="Password">
+                <p id="admin-login-error" class="admin-login-error" role="alert" hidden></p>
+                <button id="admin-login-btn" type="submit" class="admin-login-submit">Log In</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- Redesigned Admin Workspace Shell -->
+    <div id="admin-dashboard-view" class="adm-app" hidden>
+        <div id="admin-sidebar-backdrop" class="adm-backdrop" hidden></div>
+
+        <aside id="admin-sidebar" class="adm-sidebar" aria-label="Admin Navigation">
+            <div class="adm-sidebar-brand">
+                <a href="/" class="adm-brand-link">
+                    <span class="brand-mark">R</span>
+                    <div>
+                        <span class="adm-brand-name">RAG PIPELINE</span>
+                        <span class="adm-brand-sub">Admin Console</span>
+                    </div>
+                </a>
+                <button id="admin-sidebar-close" type="button" class="adm-icon-btn adm-mobile-only"
+                    aria-label="Close navigation">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <div class="adm-nav-group">
+                <span class="adm-nav-label">Workspace</span>
+                <button type="button" class="adm-nav-item is-active" data-admin-tab="overview">
+                    <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+                    <span>Overview</span>
+                </button>
+                <button type="button" class="adm-nav-item" data-admin-tab="documents">
+                    <i data-lucide="files" class="w-4 h-4"></i>
+                    <span>Knowledge Base</span>
+                    <span id="admin-nav-doc-count" class="adm-nav-pill">0</span>
+                </button>
+                <button type="button" class="adm-nav-item" data-admin-tab="chat-history">
+                    <i data-lucide="messages-square" class="w-4 h-4"></i>
+                    <span>Chat History</span>
+                </button>
+                <button type="button" class="adm-nav-item" data-admin-tab="ingest">
+                    <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                    <span>Add Content</span>
+                </button>
+                <button type="button" class="adm-nav-item" data-admin-tab="maintenance">
+                    <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+                    <span>System &amp; Reset</span>
+                </button>
+            </div>
+
+            <div class="adm-sidebar-footer">
+                <div class="adm-nav-group" style="padding:0">
+                    <span class="adm-nav-label">Shortcuts</span>
+                    <a href="/" class="adm-nav-item">
+                        <i data-lucide="message-square" class="w-4 h-4"></i>
+                        <span>Chat Window</span>
+                    </a>
+                    <a href="/documents" class="adm-nav-item">
+                        <i data-lucide="folder-open" class="w-4 h-4"></i>
+                        <span>Knowledge Base</span>
+                    </a>
+                </div>
+                <div class="adm-footer-controls" style="grid-template-columns:1fr">
+                    <button id="admin-logout" type="button" class="adm-footer-btn adm-logout-btn">
+                        <i data-lucide="log-out" class="w-4 h-4"></i>
+                        <span>Sign out</span>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <div class="adm-main">
+            <header class="adm-topbar">
+                <div class="adm-topbar-left">
+                    <button id="admin-menu-toggle" type="button" class="adm-icon-btn adm-mobile-only"
+                        aria-label="Open navigation">
+                        <i data-lucide="menu" class="w-5 h-5"></i>
+                    </button>
+                    <div>
+                        <div class="adm-breadcrumb">Admin <span>/</span> <strong id="admin-view-title">Overview</strong>
+                        </div>
+                        <p id="admin-view-subtitle" class="adm-topbar-sub">Monitor vector index health, storage
+                            composition, and recent actions.</p>
+                    </div>
+                </div>
+                <div class="adm-topbar-right">
+                    <span id="admin-health-pill" class="adm-health-pill">
+                        <span class="adm-dot"></span>
+                        <span id="admin-health-text">Connecting...</span>
+                    </span>
+                    <button id="admin-refresh" type="button" class="adm-btn adm-btn-secondary">
+                        <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                        <span>Refresh</span>
+                    </button>
+                    <button id="admin-quick-upload" type="button" class="adm-btn adm-btn-primary">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        <span>Add Content</span>
+                    </button>
+                </div>
+            </header>
+
+            <div class="adm-content">
+                <!-- OVERVIEW PANEL -->
+                <section data-admin-panel="overview" class="adm-panel">
+                    <div class="adm-kpi-grid">
+                        <div class="adm-kpi-card">
+                            <div class="adm-kpi-head">
+                                <span>Indexed Chunks</span>
+                                <span class="adm-kpi-icon"><i data-lucide="layers" class="w-4 h-4"></i></span>
+                            </div>
+                            <strong id="admin-count" class="adm-kpi-value">...</strong>
+                            <span class="adm-kpi-foot">Vector segments stored</span>
+                        </div>
+                        <div class="adm-kpi-card">
+                            <div class="adm-kpi-head">
+                                <span>Managed Documents</span>
+                                <span class="adm-kpi-icon"><i data-lucide="file-text" class="w-4 h-4"></i></span>
+                            </div>
+                            <strong id="admin-doc-total" class="adm-kpi-value">...</strong>
+                            <span id="admin-doc-foot" class="adm-kpi-foot">Active &amp; historical versions</span>
+                        </div>
+                        <div class="adm-kpi-card">
+                            <div class="adm-kpi-head">
+                                <span>Engine Status</span>
+                                <span class="adm-kpi-icon"><i data-lucide="activity" class="w-4 h-4"></i></span>
+                            </div>
+                            <strong id="admin-status" class="adm-kpi-value">...</strong>
+                            <span id="admin-mode-foot" class="adm-kpi-foot">Vector store engine</span>
+                        </div>
+                        <div class="adm-kpi-card">
+                            <div class="adm-kpi-head">
+                                <span>Embedding Model</span>
+                                <span class="adm-kpi-icon"><i data-lucide="cpu" class="w-4 h-4"></i></span>
+                            </div>
+                            <strong id="admin-model" class="adm-kpi-value adm-kpi-model">...</strong>
+                            <span class="adm-kpi-foot">Active semantic encoder</span>
+                        </div>
+                    </div>
+
+                    <div class="adm-overview-grid">
+                        <div class="adm-card">
+                            <div class="adm-card-head">
+                                <div>
+                                    <h2>Knowledge Composition</h2>
+                                    <p>Distribution of indexed documents by media type.</p>
+                                </div>
+                            </div>
+                            <div id="admin-composition" class="adm-composition">Loading breakdown...</div>
+                        </div>
+
+                        <div class="adm-card">
+                            <div class="adm-card-head">
+                                <div>
+                                    <h2>Session Activity</h2>
+                                    <p>Recent administrative actions in this session.</p>
+                                </div>
+                            </div>
+                            <div id="admin-activity-log" class="adm-activity-log">
+                                <p class="adm-empty-note">Signed in to Admin Console.</p>
+                            </div>
+                            <div class="adm-quick-actions">
+                                <button type="button" class="adm-btn adm-btn-secondary" data-jump-tab="documents">
+                                    <i data-lucide="files" class="w-4 h-4"></i> Manage Knowledge Base
+                                </button>
+                                <button type="button" class="adm-btn adm-btn-secondary" data-jump-tab="ingest">
+                                    <i data-lucide="upload-cloud" class="w-4 h-4"></i> Add Content
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- DOCUMENTS TABLE PANEL -->
+                <section data-admin-panel="documents" class="adm-panel" hidden>
+                    <div class="adm-card">
+                        <div class="adm-table-toolbar">
+                            <div class="adm-search-wrap">
+                                <i data-lucide="search" class="w-4 h-4 adm-search-icon"></i>
+                                <input id="admin-search" type="search"
+                                    placeholder="Search by filename, category, or folder..."
+                                    aria-label="Filter documents">
+                            </div>
+                            <div class="adm-filter-group">
+                                <select id="admin-filter-media" aria-label="Filter by media type" class="adm-select">
+                                    <option value="">All media</option>
+                                </select>
+                                <select id="admin-filter-status" aria-label="Filter by status" class="adm-select">
+                                    <option value="">All statuses</option>
+                                    <option value="current">Current</option>
+                                    <option value="historical">Historical</option>
+                                </select>
+                                <select id="admin-sort" aria-label="Sort documents" class="adm-select">
+                                    <option value="name">Sort: Name</option>
+                                    <option value="chunks_desc">Sort: Most chunks</option>
+                                    <option value="version_desc">Sort: Latest version</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="adm-table-wrap">
+                            <table class="adm-table">
+                                <thead>
+                                    <tr>
+                                        <th>Document</th>
+                                        <th>Version</th>
+                                        <th>Status</th>
+                                        <th>Media</th>
+                                        <th>Chunks</th>
+                                        <th class="adm-th-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="admin-documents-tbody" aria-busy="true">
+                                    <tr class="adm-loading-row" aria-hidden="true">
+                                        <td><span class="adm-skeleton" style="--skeleton-width:72%"></span><span class="adm-skeleton adm-skeleton-sub" style="--skeleton-width:46%"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:34px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:62px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:56px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:30px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:42px"></span></td>
+                                    </tr>
+                                    <tr class="adm-loading-row" aria-hidden="true">
+                                        <td><span class="adm-skeleton" style="--skeleton-width:58%"></span><span class="adm-skeleton adm-skeleton-sub" style="--skeleton-width:38%"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:34px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:62px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:56px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:30px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:42px"></span></td>
+                                    </tr>
+                                    <tr class="adm-loading-row" aria-hidden="true">
+                                        <td><span class="adm-skeleton" style="--skeleton-width:65%"></span><span class="adm-skeleton adm-skeleton-sub" style="--skeleton-width:42%"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:34px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:62px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:56px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:30px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:42px"></span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- CHAT HISTORY PANEL -->
+                <section data-admin-panel="chat-history" class="adm-panel" hidden>
+                    <div class="adm-card">
+                        <div class="adm-card-head">
+                            <div>
+                                <h2>Chat History</h2>
+                                <p>Review saved conversations and permanently delete unwanted history.</p>
+                            </div>
+                        </div>
+                        <div class="adm-table-wrap">
+                            <table class="adm-table adm-chat-history-table">
+                                <thead>
+                                    <tr>
+                                        <th>S.N.</th>
+                                        <th>Chat name</th>
+                                        <th>Created Date</th>
+                                        <th class="adm-th-right">Delete</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="admin-chat-history-tbody" aria-busy="true">
+                                    <tr><td colspan="4" class="adm-table-empty">Loading chat history...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ADD CONTENT PANEL -->
+                <section data-admin-panel="ingest" class="adm-panel" hidden>
+                    <div id="admin-ingest-grid" class="adm-ingest-grid">
+                        <div class="adm-card adm-ingest-card">
+                            <div class="adm-card-head">
+                                <div>
+                                    <h2>Upload files</h2>
+                                    <p>Add supported files to the knowledge library. Each file can be up to 20 MB.</p>
+                                </div>
+                            </div>
+                            <form id="admin-upload-form" class="adm-ingest-form">
+                                <label id="admin-drop-zone" for="admin-files" class="adm-dropzone">
+                                    <div class="adm-dropzone-icon"><i data-lucide="upload-cloud" class="w-6 h-6"></i></div>
+                                    <strong id="admin-file-text">Drop files here or click to browse</strong>
+                                    <span>Supports PDF, DOCX, TXT, CSV, XLSX, PPTX, Audio, Video, HTML, Code, ZIP</span>
+                                    <input type="file" id="admin-files" multiple class="hidden"
+                                        accept=".pdf,.docx,.txt,.csv,.xlsx,.pptx,.wav,.mp3,.m4a,.flac,.ogg,.aac,.mp4,.mov,.mkv,.webm,.avi,.html,.htm,.zip,.py,.js,.ts,.jsx,.tsx,.java,.cs,.cpp,.c,.h,.go,.rs,.sql,.sh,.ps1,.json,.yaml,.yml,.md,.css">
+                                </label>
+                                <div id="admin-upload-queue" class="adm-upload-queue" hidden></div>
+                                <div class="adm-ingest-actions">
+                                    <button id="admin-clear-queue" type="button" class="adm-btn adm-btn-secondary"
+                                        hidden>Clear selection</button>
+                                    <button id="admin-upload" type="submit" class="adm-btn adm-btn-primary">
+                                        <i data-lucide="sparkles" class="w-4 h-4"></i>
+                                        <span>Upload &amp; Index</span>
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div class="adm-card adm-ingest-card">
+                            <div class="adm-card-head">
+                                <div>
+                                    <h2>Index a website</h2>
+                                    <p>Add a webpage to the same searchable library used by Chat.</p>
+                                </div>
+                                <span class="adm-kpi-icon" aria-hidden="true"><i data-lucide="globe" class="w-4 h-4"></i></span>
+                            </div>
+                            <form id="admin-website-form" class="adm-website-form">
+                                <label for="admin-website-url">Website URL</label>
+                                <div class="adm-website-row">
+                                    <input id="admin-website-url" type="url" required maxlength="2048"
+                                        placeholder="https://example.com/article" aria-describedby="admin-website-help">
+                                    <button id="admin-website-submit" type="submit" class="adm-btn adm-btn-primary">
+                                        <i data-lucide="globe" class="w-4 h-4" aria-hidden="true"></i>
+                                        <span>Index Website</span>
+                                    </button>
+                                </div>
+                                <p id="admin-website-help">HTTPS pages on server-approved hosts only. The indexer reads static HTML; it does not run scripts or follow redirects.</p>
+                            </form>
+                        </div>
+                    </div>
+                    <div id="admin-indexing-screen" class="adm-indexing-screen" role="status"
+                        aria-live="polite" hidden>
+                        <div class="adm-indexing-art" aria-hidden="true">
+                            <div class="adm-scan-document">
+                                <span class="adm-scan-fold"></span>
+                                <span class="adm-scan-line line-1"></span>
+                                <span class="adm-scan-line line-2"></span>
+                                <span class="adm-scan-line line-3"></span>
+                                <span class="adm-scan-beam"></span>
+                            </div>
+                            <div class="adm-index-transfer">
+                                <span class="transfer-dot dot-1"></span>
+                                <span class="transfer-dot dot-2"></span>
+                                <span class="transfer-dot dot-3"></span>
+                            </div>
+                            <div class="adm-search-index">
+                                <span class="index-row row-1"><i></i><b></b></span>
+                                <span class="index-row row-2"><i></i><b></b></span>
+                                <span class="index-row row-3"><i></i><b></b></span>
+                            </div>
+                            <div class="adm-indexing-success-mark">
+                                <svg viewBox="0 0 24 24" focusable="false">
+                                    <path d="m5 12.5 4.2 4.2L19 7" />
+                                </svg>
+                            </div>
+                        </div>
+                        <div class="adm-indexing-copy">
+                            <strong id="admin-indexing-title">Preparing documents</strong>
+                            <span id="admin-indexing-detail">Getting files ready for the library</span>
+                        </div>
+                        <div class="adm-indexing-rail" aria-hidden="true"><span></span></div>
+                    </div>
+                </section>
+
+                <!-- MAINTENANCE & RESET PANEL -->
+                <section data-admin-panel="maintenance" class="adm-panel" hidden>
+                    <div class="adm-card">
+                        <div class="adm-card-head">
+                            <div>
+                                <h2>System Configuration</h2>
+                                <p>Active vector store and embedding settings reported by the backend.</p>
+                            </div>
+                        </div>
+                        <div class="adm-specs-grid">
+                            <div class="adm-spec-row"><span>Vector Store Mode</span><strong
+                                    id="admin-spec-mode">...</strong></div>
+                            <div class="adm-spec-row"><span>Embedding Model</span><strong
+                                    id="admin-spec-model">...</strong></div>
+                            <div class="adm-spec-row"><span>Total Indexed Chunks</span><strong
+                                    id="admin-spec-chunks">...</strong></div>
+                            <div class="adm-spec-row"><span>Managed Documents</span><strong
+                                    id="admin-spec-docs">...</strong></div>
+                        </div>
+                    </div>
+
+                    <div class="adm-card adm-danger-zone">
+                        <div class="adm-danger-content">
+                            <div>
+                                <h3><i data-lucide="alert-triangle" class="w-4 h-4"></i> Reset Knowledge Base</h3>
+                                <p>Permanently delete all indexed documents, embeddings, and historical versions. Chat
+                                    transcripts and user settings are preserved.</p>
+                            </div>
+                            <button id="admin-open-clear" type="button" class="adm-btn adm-btn-danger">Clear Knowledge
+                                Base</button>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete Document Confirmation Modal -->
+    <dialog id="admin-delete-modal" class="adm-modal" aria-labelledby="admin-delete-title">
+        <div class="adm-modal-head">
+            <div class="adm-modal-icon is-danger"><i data-lucide="trash-2" class="w-5 h-5"></i></div>
+            <div>
+                <h2 id="admin-delete-title">Delete Document</h2>
+                <p>This action permanently removes the selected version from the vector index.</p>
+            </div>
+        </div>
+        <div id="admin-delete-summary" class="adm-modal-summary"></div>
+        <div class="adm-modal-actions">
+            <button id="admin-delete-cancel" type="button" class="adm-btn adm-btn-secondary">Cancel</button>
+            <button id="admin-delete-confirm" type="button" class="adm-btn adm-btn-danger">Delete Permanently</button>
+        </div>
+    </dialog>
+
+    <!-- Clear Knowledge Base Confirmation Modal -->
+    <dialog id="admin-clear-modal" class="adm-modal" aria-labelledby="admin-clear-title">
+        <div class="adm-modal-head">
+            <div class="adm-modal-icon is-danger"><i data-lucide="alert-octagon" class="w-5 h-5"></i></div>
+            <div>
+                <h2 id="admin-clear-title">Clear Entire Knowledge Base</h2>
+                <p>All indexed chunks and document versions will be permanently deleted. Type <strong>CLEAR</strong>
+                    below to confirm.</p>
+            </div>
+        </div>
+        <input id="admin-clear-confirm-input" type="text" class="adm-modal-input" placeholder="Type CLEAR to confirm"
+            autocomplete="off">
+        <div class="adm-modal-actions">
+            <button id="admin-clear-cancel" type="button" class="adm-btn adm-btn-secondary">Cancel</button>
+            <button id="admin-clear" type="button" class="adm-btn adm-btn-danger" disabled>Clear All Knowledge</button>
+        </div>
+    </dialog>
+
+    <script type="module" src="/static/js/components/admin.js?v=chat-history-1"></script>
+</body>
+
+</html>

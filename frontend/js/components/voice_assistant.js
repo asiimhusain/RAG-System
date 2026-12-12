@@ -1,13 +1,18 @@
-import ApiService from '../services/api.js';
+import ApiService from '../services/api.js?v=response-duration-1';
 
 /**
  * VoiceAssistant — Premium full-screen voice assistant with animated orb,
  * live transcript, Web Speech API STT, and Edge TTS playback.
  */
 export default class VoiceAssistant {
-    constructor({ onSessionCreated, currentSessionId, onStateChange, onMessageAdded }) {
+    constructor({ onSessionCreated, currentSessionId, onStateChange, onMessageAdded, getFilters, getArchitecture, getMemoryMode, getExternalTools, getExperience }) {
         this.onSessionCreated = onSessionCreated || (() => {});
         this.getCurrentSessionId = currentSessionId || (() => null);
+        this.getFilters = getFilters || (() => null);
+        this.getArchitecture = getArchitecture || (() => "auto");
+        this.getMemoryMode = getMemoryMode || (() => "auto");
+        this.getExternalTools = getExternalTools || (() => false);
+        this.getExperience = getExperience || (() => null);
         this.onStateChange = onStateChange || (() => {});
         this.onMessageAdded = onMessageAdded || (() => {});
 
@@ -17,6 +22,20 @@ export default class VoiceAssistant {
 
         // Audio / Speech
         this.recognition = null;
+        this.bargeInRecognition = null;
+        this.bargeInDetected = false;
+        this.pendingBargeInQuery = null;
+        this.bargeInSilenceTimer = null;
+        this.currentSpokenText = '';
+        this.currentPlaybackStop = null;
+        this.currentMicRms = 0;
+        this.recentMicRms = [];
+        this.ambientMicRms = 0.006;
+        this.userVoiceRms = 0;
+        this.mainSpeechActive = false;
+        this.mainSpeechRmsSamples = [];
+        this.ttsInFlight = 0;
+        this.pendingSpeechQueue = null;
         this.audioContext = null;
         this.analyser = null;
         this.micStream = null;
@@ -64,6 +83,12 @@ export default class VoiceAssistant {
         this.conversationLog = [];
         this.smoothedLevel = 0;
         this.lastActiveTime = Date.now();
+        this.currentMicRms = 0;
+        this.recentMicRms = [];
+        this.ambientMicRms = 0.006;
+        this.userVoiceRms = 0;
+        this.mainSpeechActive = false;
+        this.mainSpeechRmsSamples = [];
         if (this.transcriptArea) this.transcriptArea.innerHTML = '';
         if (this.container) this.container.classList.remove('hidden');
 
@@ -71,12 +96,21 @@ export default class VoiceAssistant {
 
         // Request microphone for audio visualizer
         try {
-            this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: {ideal: true},
+                    noiseSuppression: {ideal: true},
+                    autoGainControl: {ideal: true}
+                }
+            });
+            if (!this.active) { stream.getTracks().forEach(t => t.stop()); return; }
+            this.micStream = stream;
             this._initAudioAnalyser();
         } catch (e) {
             console.warn('Mic visualizer stream request warning:', e);
         }
 
+        if (!this.active) return;
         this._startOrbAnimation();
         this._startKeepAlive();
         this._listen();
@@ -84,6 +118,11 @@ export default class VoiceAssistant {
 
     stop() {
         this.active = false;
+        this.queryController?.abort();
+        this.pendingBargeInQuery = null;
+        this.bargeInDetected = false;
+        this.mainSpeechActive = false;
+        this.mainSpeechRmsSamples = [];
         this.state = 'idle';
 
         if (this.keepAliveInterval) {
@@ -103,6 +142,9 @@ export default class VoiceAssistant {
             } catch (e) {}
             this.recognition = null;
         }
+        this._stopBargeInRecognition();
+
+        if (this.currentPlaybackStop) this.currentPlaybackStop();
 
         // Stop audio playback
         if (this.audioPlayer) {
@@ -143,7 +185,7 @@ export default class VoiceAssistant {
         this.keepAliveInterval = setInterval(() => {
             if (!this.active) return;
             const now = Date.now();
-            if ((this.state === 'listening' || this.state === 'idle') && (!this.recognition || (now - (this.lastActiveTime || 0) > 6000))) {
+            if ((this.state === 'listening' || this.state === 'idle') && !this.bargeInRecognition && (!this.recognition || (now - (this.lastActiveTime || 0) > 6000))) {
                 console.log('Keep-alive watchdog restarting listener...');
                 this.lastActiveTime = now;
                 this._listen();
@@ -160,6 +202,8 @@ export default class VoiceAssistant {
             this.analyser.fftSize = 256;
             const source = this.audioContext.createMediaStreamSource(this.micStream);
             source.connect(this.analyser);
+            const resumePromise = this.audioContext.resume?.();
+            resumePromise?.catch(() => {});
         } catch (e) {
             console.warn('AudioContext init failed:', e);
         }
@@ -172,6 +216,28 @@ export default class VoiceAssistant {
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i];
         return sum / data.length / 255; // 0..1
+    }
+
+    _getMicRms() {
+        if (!this.analyser) return 0;
+        const samples = new Float32Array(this.analyser.fftSize);
+        this.analyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i];
+        return Math.sqrt(energy / samples.length);
+    }
+
+    _finishMainSpeechSample() {
+        this.mainSpeechActive = false;
+        if (!this.mainSpeechRmsSamples.length) return;
+        const samples = this.mainSpeechRmsSamples.filter(level => level > 0.004).sort((a, b) => a - b);
+        this.mainSpeechRmsSamples = [];
+        if (!samples.length) return;
+        const middle = Math.floor(samples.length / 2);
+        const median = samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2;
+        this.userVoiceRms = this.userVoiceRms
+            ? (this.userVoiceRms * 0.65) + (median * 0.35)
+            : median;
     }
 
     /* ───────────────────────── Orb Animation ───────────────────────── */
@@ -220,6 +286,15 @@ export default class VoiceAssistant {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
             const targetLevel = this._getAudioLevel();
+            this.currentMicRms = this._getMicRms();
+            this.recentMicRms.push(this.currentMicRms);
+            if (this.recentMicRms.length > 30) this.recentMicRms.shift();
+            if (this.mainSpeechActive && this.currentMicRms > 0) this.mainSpeechRmsSamples.push(this.currentMicRms);
+            if (!this.mainSpeechActive && !this.bargeInDetected && this.currentMicRms > 0 &&
+                (this.state === 'listening' || this.state === 'processing')) {
+                const ambientSample = Math.min(this.currentMicRms, 0.04);
+                this.ambientMicRms = (this.ambientMicRms * 0.99) + (ambientSample * 0.01);
+            }
             this.smoothedLevel += (targetLevel - this.smoothedLevel) * 0.15;
             const level = this.smoothedLevel;
 
@@ -337,7 +412,7 @@ export default class VoiceAssistant {
     /* ───────────────────────── Speech Recognition ───────────────────────── */
 
     _listen() {
-        if (!this.active) return;
+        if (!this.active || this.bargeInRecognition || this.bargeInDetected || this.pendingBargeInQuery) return;
         this.lastActiveTime = Date.now();
 
         // Safely detach previous recognition instance
@@ -364,7 +439,7 @@ export default class VoiceAssistant {
         this.recognition = new SpeechRecognition();
         this.recognition.continuous = false;
         this.recognition.interimResults = true;
-        this.recognition.lang = 'en-US';
+        this.recognition.lang = 'en-IN';
 
         let finalTranscript = '';
         let interimTranscript = '';
@@ -379,12 +454,21 @@ export default class VoiceAssistant {
         this.recognition.onspeechstart = () => {
             if (!this.active || hasProcessed) return;
             this.lastActiveTime = Date.now();
+            this.mainSpeechActive = true;
+            this.mainSpeechRmsSamples = [];
             this._setState('listening', '', '');
         };
+
+        this.recognition.onspeechend = () => this._finishMainSpeechSample();
 
         this.recognition.onresult = (event) => {
             if (hasProcessed || !this.active) return;
             this.lastActiveTime = Date.now();
+            if (!this.mainSpeechActive) {
+                this.mainSpeechActive = true;
+                this.mainSpeechRmsSamples = [];
+            }
+            if (this.currentMicRms > 0) this.mainSpeechRmsSamples.push(this.currentMicRms);
 
             let currentInterim = '';
             let currentFinal = '';
@@ -406,6 +490,8 @@ export default class VoiceAssistant {
 
         this.recognition.onend = () => {
             if (hasProcessed || !this.active) return;
+            this._finishMainSpeechSample();
+            if (this.recognition === recognitionInstance) this.recognition = null;
 
             const totalSpoken = (finalTranscript + ' ' + interimTranscript).trim();
 
@@ -427,11 +513,12 @@ export default class VoiceAssistant {
                 return;
             }
 
-            if (this.active && !hasProcessed) {
+            if (this.active && !hasProcessed && !this.bargeInDetected && !this.pendingBargeInQuery) {
                 setTimeout(() => this._listen(), 350);
             }
         };
 
+        const recognitionInstance = this.recognition;
         try {
             this.recognition.start();
         } catch (e) {
@@ -442,8 +529,14 @@ export default class VoiceAssistant {
 
     /* ───────────────────────── Query Processing ───────────────────────── */
 
-    async _processQuery(query) {
-        if (!this.active) return;
+    async _processQuery(query, filters = this.getFilters()) {
+        if (!this.active || this.queryController) return;
+        const controller = new AbortController();
+        this.queryController = controller;
+        const timeout = setTimeout(() => controller.abort(), 240000);
+        let sources = [];
+        let queryAnalysis = null;
+        let savedMessageId = null;
 
         this._setState('processing', '', '');
         this.onMessageAdded('user', query);
@@ -451,47 +544,89 @@ export default class VoiceAssistant {
         let sessionId = this.getCurrentSessionId();
         let fullAnswer = '';
         let textBuffer = '';
+        let answerAdded = false;
+        const activeVoiceResponse = {
+            commit: () => {
+                if (answerAdded || !fullAnswer.trim()) return;
+                answerAdded = true;
+                this.onMessageAdded('assistant', fullAnswer, sources, queryAnalysis, savedMessageId);
+            }
+        };
+        this.activeVoiceResponse = activeVoiceResponse;
         const speechQueue = [];
+        this.pendingSpeechQueue = speechQueue;
         let isQueueProcessing = false;
+
+        const prefetchSpeech = () => {
+            for (const item of speechQueue) {
+                if (this.ttsInFlight >= 2) break;
+                if (item.audioPromise) continue;
+                this.ttsInFlight++;
+                item.audioPromise = ApiService.fetchTTS(item.text.slice(0, 2500), controller.signal)
+                    .catch(err => {
+                        if (!controller.signal.aborted) console.warn('Streaming TTS request failed:', err);
+                        return null;
+                    });
+                item.audioPromise.then(audio => Promise.resolve(audio?.done).catch(() => {}))
+                    .catch(() => {})
+                    .finally(() => {
+                        this.ttsInFlight = Math.max(0, this.ttsInFlight - 1);
+                        if (this.pendingSpeechQueue === speechQueue) prefetchSpeech();
+                    });
+            }
+        };
 
         const processQueue = async () => {
             if (isQueueProcessing) return;
             isQueueProcessing = true;
 
-            while (speechQueue.length > 0 && this.active) {
-                const item = speechQueue.shift();
-                if (item) {
-                    await this._speakItem(item);
+            try {
+                while (speechQueue.length > 0 && this.active && !controller.signal.aborted) {
+                    const item = speechQueue.shift();
+                    if (item) {
+                        if (!item.audioPromise) {
+                            speechQueue.unshift(item);
+                            prefetchSpeech();
+                            await new Promise(resolve => setTimeout(resolve, 25));
+                            continue;
+                        }
+                        try {
+                            await this._speakItem(item);
+                        } catch (error) {
+                            console.warn('Voice playback failed:', error);
+                        }
+                        prefetchSpeech();
+                    }
                 }
+            } finally {
+                isQueueProcessing = false;
             }
-
-            isQueueProcessing = false;
         };
 
         const enqueueSentence = (sentence) => {
-            const clean = sentence.replace(/[*#`_~\[\]]/g, '').trim();
+            const clean = this._cleanSpeechText(sentence);
             if (clean.length > 0) {
-                // Immediately pre-fetch TTS audio in parallel while current audio plays!
-                const audioPromise = ApiService.fetchTTS(clean.slice(0, 800)).catch(err => {
-                    console.warn('TTS audio pre-fetch error:', err);
-                    return null;
-                });
-                speechQueue.push({ text: clean, audioPromise });
+                speechQueue.push({text: clean, audioPromise: null, signal: controller.signal});
+                prefetchSpeech();
                 processQueue();
             }
         };
 
+        const responseStartedAt = performance.now();
         try {
             await ApiService.queryStream(
                 query,
                 sessionId,
-                4, 2, // Optimized top_k/top_n for fast response latency
+                null, null, // Adaptive retrieval for voice queries too
                 (meta) => {
+                    sources = meta.sources || [];
+                    queryAnalysis = meta.query_analysis || null;
                     if (meta.session_id) {
-                        this.onSessionCreated(meta.session_id);
+                        this.onSessionCreated(meta.session_id, meta.session_title);
                     }
                 },
                 (token) => {
+                    if (controller.signal.aborted || !this.active) return;
                     fullAnswer += token;
                     textBuffer += token;
 
@@ -509,10 +644,12 @@ export default class VoiceAssistant {
                 },
                 async () => {
                     if (!this.active) return;
-
-                    if (fullAnswer.trim()) {
-                        this.onMessageAdded('assistant', fullAnswer);
-                    }
+                    const responseTimeMs = Number.isFinite(queryAnalysis?.response_time_ms)
+                        ? queryAnalysis.response_time_ms
+                        : performance.now() - responseStartedAt;
+                    queryAnalysis = {...(queryAnalysis || {}), response_time_ms: responseTimeMs};
+                    activeVoiceResponse.commit();
+                    if (this.bargeInDetected || this.pendingBargeInQuery) return;
 
                     // Flush remaining text
                     if (textBuffer.trim()) {
@@ -521,111 +658,427 @@ export default class VoiceAssistant {
                     }
 
                     // Wait until all queued pre-fetched speech sentences finish playing seamlessly
-                    while ((speechQueue.length > 0 || isQueueProcessing) && this.active) {
+                    while ((speechQueue.length > 0 || isQueueProcessing) && this.active && !controller.signal.aborted) {
                         await new Promise(r => setTimeout(r, 100));
                     }
 
                     // Minimal latency loop back to listening
-                    if (this.active) {
+                    if (this.active && !this.bargeInDetected && !this.pendingBargeInQuery) {
                         setTimeout(() => this._listen(), 200);
                     }
                 },
                 (err) => {
                     console.error('Voice query error:', err);
-                    if (this.active) {
+                    controller.abort();
+                    if (this.active && !this.bargeInDetected && !this.pendingBargeInQuery) {
                         this._setState('listening', '', '');
                         setTimeout(() => this._listen(), 500);
                     }
-                }
+                }, controller.signal, filters, this.getArchitecture(), this.getMemoryMode(), (messageId,_evaluation,_userMessageId,responseTimeMs)=>{
+                    savedMessageId=messageId;
+                    if(Number.isFinite(responseTimeMs))queryAnalysis={...(queryAnalysis||{}),response_time_ms:responseTimeMs};
+                }, this.getExternalTools(), this.getExperience(), null, true
             );
         } catch (err) {
             console.error('Voice query exception:', err);
-            if (this.active) {
+            if (this.active && !this.bargeInDetected && !this.pendingBargeInQuery) {
                 setTimeout(() => this._listen(), 500);
             }
+        } finally {
+            clearTimeout(timeout);
+            if (this.queryController === controller) this.queryController = null;
+            if (this.activeVoiceResponse === activeVoiceResponse) this.activeVoiceResponse = null;
+            for (const item of speechQueue) {
+                item.audioPromise?.then(audio => { if (audio?.url) URL.revokeObjectURL(audio.url); }).catch(() => {});
+            }
+            if (this.pendingSpeechQueue === speechQueue) this.pendingSpeechQueue = null;
+            this._drainPendingBargeInQuery();
         }
     }
 
     /* ───────────────────────── TTS Playback ───────────────────────── */
 
+    _cleanSpeechText(value) {
+        return String(value || '')
+            .replace(/```[\s\S]*?```/g, ' ')
+            .replace(/`[^`]*`/g, ' ')
+            .replace(/\[([^\]]+)\]\((?:https?:\/\/|\/)[^)]+\)/gi, '$1')
+            .replace(/https?:\/\/\S+/gi, ' ')
+            .replace(/\bwww\.\S+/gi, ' ')
+            .replace(/\[[A-Z]\d+\]/gi, ' ')
+            .replace(/\b(?:GET|POST|PUT|DELETE)\s+\/[^\s)]+/gi, ' ')
+            .replace(/\/(?:api|v\d+|static|docs|users|admin|tts)(?:\/[\w.-]+)*/gi, ' ')
+            .replace(/([A-Za-z0-9])\/([A-Za-z0-9])/g, '$1 or $2')
+            .replace(/\/+|[|<>]/g, ' ')
+            .replace(/[*#_~`\[\]{}=]/g, ' ')
+            .replace(/^\s*(?:[-•]|\d+[.)])\s+/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
     async _speakItem(item) {
         if (!this.active) return;
-        const { text, audioPromise } = item;
-
+        const {text, signal} = item;
         this._setState('speaking', '', '');
 
+        let audio = null;
         try {
-            // Audio URL was already being pre-fetched in parallel while previous sentence played!
-            const audioUrl = await audioPromise;
-
-            if (audioUrl) {
-                await new Promise((resolve) => {
-                    if (!this.active) { resolve(); return; }
-
-                    let isResolved = false;
-                    const safeResolve = () => {
-                        if (isResolved) return;
-                        isResolved = true;
-                        if (timeoutId) clearTimeout(timeoutId);
-                        try { URL.revokeObjectURL(audioUrl); } catch (e) {}
-                        this.audioPlayer = null;
-                        resolve();
-                    };
-
-                    const timeoutId = setTimeout(() => {
-                        console.warn('TTS playback safety timeout (12s) reached');
-                        if (this.audioPlayer) {
-                            try { this.audioPlayer.pause(); } catch(e) {}
-                        }
-                        safeResolve();
-                    }, 12000);
-
-                    this.audioPlayer = new Audio(audioUrl);
-                    this.audioPlayer.onended = safeResolve;
-                    this.audioPlayer.onerror = (e) => {
-                        console.warn('TTS audio playback error:', e);
-                        safeResolve();
-                    };
-
-                    this.audioPlayer.play().catch(safeResolve);
-                });
-                return; // Success
-            }
+            audio = await item.audioPromise;
         } catch (err) {
-            console.warn('Edge TTS pre-fetch failed, trying browser fallback:', err);
+            if (!signal?.aborted) console.warn('TTS stream failed:', err);
         }
 
-        // Fallback: Browser Web Speech API
-        await this._speakBrowserFallback(text);
+        if (!this.active || signal?.aborted) return;
+
+        if (audio?.url) {
+            let playback;
+            try {
+                playback = await this._playAudioUrl(audio, text, signal);
+            } catch (err) {
+                audio.cancel?.();
+                try { URL.revokeObjectURL(audio.url); } catch (_) {}
+                console.warn('TTS audio could not be played:', err);
+                playback = {status: 'failed', seconds: 0};
+            }
+            if (playback.status === 'played' || playback.status === 'stopped' || signal?.aborted) return;
+
+            let retryText = this._remainingSpeechText(text, playback.seconds);
+            if (!retryText) return;
+            if (audio.streaming) {
+                try {
+                    const bufferedAudio = await ApiService.fetchTTSBuffered(retryText, signal);
+                    const backupPlayback = await this._playAudioUrl(bufferedAudio, retryText, signal);
+                    if (backupPlayback.status === 'played' || backupPlayback.status === 'stopped' || signal?.aborted) return;
+                    retryText = this._remainingSpeechText(retryText, backupPlayback.seconds);
+                } catch (err) {
+                    if (!signal?.aborted) console.warn('Buffered TTS fallback failed:', err);
+                }
+            }
+            if (this.active && !signal?.aborted && retryText) await this._speakBrowserFallback(retryText);
+            return;
+        }
+
+        if (this.active && !signal?.aborted) await this._speakBrowserFallback(text);
+    }
+
+    _playAudioUrl(audio, text, signal) {
+        return new Promise(resolve => {
+            if (!this.active || signal?.aborted) {
+                audio.cancel?.();
+                URL.revokeObjectURL(audio.url);
+                resolve({status: 'stopped', seconds: 0});
+                return;
+            }
+
+            let settled = false;
+            let started = false;
+            let timeoutId = null;
+            let startupTimeoutId = null;
+            let stallTimeoutId = null;
+            let bufferTimeoutId = null;
+            let playbackRequested = false;
+            let player;
+            try {
+                player = audio.player || new Audio(audio.url);
+            } catch (_) {
+                audio.cancel?.();
+                URL.revokeObjectURL(audio.url);
+                resolve({status: 'failed', seconds: 0, started: false});
+                return;
+            }
+            player.preload = 'auto';
+            const finish = status => {
+                if (settled) return;
+                settled = true;
+                const seconds = Number.isFinite(player.currentTime) ? player.currentTime : 0;
+                clearTimeout(timeoutId);
+                clearTimeout(startupTimeoutId);
+                clearTimeout(stallTimeoutId);
+                clearTimeout(bufferTimeoutId);
+                if (this.currentPlaybackStop === stopPlayback) this.currentPlaybackStop = null;
+                if (status !== 'played') audio.cancel?.();
+                try { URL.revokeObjectURL(audio.url); } catch (_) {}
+                if (this.audioPlayer === player) this.audioPlayer = null;
+                this.currentSpokenText = '';
+                if (status !== 'stopped' && !this.bargeInDetected) this._stopBargeInRecognition();
+                resolve({status, seconds, started});
+            };
+            const stopPlayback = () => {
+                try { player.pause(); } catch (_) {}
+                finish('stopped');
+            };
+
+            this.audioPlayer = player;
+            this.currentSpokenText = text;
+            player.onplaying = () => {
+                started = true;
+                clearTimeout(startupTimeoutId);
+                clearTimeout(stallTimeoutId);
+                stallTimeoutId = null;
+            };
+            player.onwaiting = player.onstalled = () => {
+                if (!started || stallTimeoutId) return;
+                stallTimeoutId = setTimeout(() => {
+                    if (!settled && player.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) finish('failed');
+                }, 1000);
+            };
+            player.onended = () => finish(started ? 'played' : 'failed');
+            player.onerror = () => finish('failed');
+            timeoutId = setTimeout(() => finish('failed'), Math.max(45000, text.length * 180));
+            startupTimeoutId = setTimeout(() => finish('failed'), 6000);
+            this.currentPlaybackStop = stopPlayback;
+            this._startBargeInRecognition();
+            const beginPlayback = () => {
+                if (settled || playbackRequested) return;
+                playbackRequested = true;
+                clearTimeout(bufferTimeoutId);
+                try { Promise.resolve(player.play()).catch(() => finish('failed')); }
+                catch (_) { finish('failed'); }
+            };
+            if (audio.streaming) {
+                player.addEventListener('canplay', beginPlayback, {once: true});
+                bufferTimeoutId = setTimeout(beginPlayback, 850);
+                audio.done?.then(beginPlayback).catch(() => finish('failed'));
+            } else {
+                beginPlayback();
+            }
+        });
+    }
+
+    _remainingSpeechText(text, seconds) {
+        if (!Number.isFinite(seconds) || seconds < 0.75) return text;
+        const offset = Math.min(text.length - 1, Math.floor(seconds * 14));
+        const boundary = text.indexOf(' ', offset);
+        return boundary < 0 ? '' : text.slice(boundary + 1).trim();
     }
 
     async _speak(text) {
         return this._speakItem({
             text,
-            audioPromise: ApiService.fetchTTS(text.slice(0, 800)).catch(() => null)
+            signal: null,
+            audioPromise: ApiService.fetchTTS(text.slice(0, 2500)).catch(() => null)
         });
     }
 
     _speakBrowserFallback(text) {
-        return new Promise((resolve) => {
+        return new Promise(resolve => {
             if (!('speechSynthesis' in window) || !this.active) {
                 resolve();
                 return;
             }
 
+            let settled = false;
+            const utterance = new SpeechSynthesisUtterance(text.slice(0, 2500));
+            const finish = naturalEnd => {
+                if (settled) return;
+                settled = true;
+                if (this.currentPlaybackStop === stopPlayback) this.currentPlaybackStop = null;
+                this.currentSpokenText = '';
+                if (naturalEnd && !this.bargeInDetected) this._stopBargeInRecognition();
+                resolve();
+            };
+            const stopPlayback = () => {
+                try { window.speechSynthesis.cancel(); } catch (_) {}
+                finish(false);
+            };
+
             try {
                 window.speechSynthesis.cancel();
-                const utterance = new SpeechSynthesisUtterance(text.slice(0, 500));
                 utterance.rate = 1.0;
                 utterance.pitch = 1.0;
-                utterance.onend = () => resolve();
-                utterance.onerror = () => resolve();
+                utterance.onend = () => finish(true);
+                utterance.onerror = () => finish(true);
+                this.currentSpokenText = text;
+                this.currentPlaybackStop = stopPlayback;
+                this._startBargeInRecognition();
                 window.speechSynthesis.speak(utterance);
             } catch (e) {
                 console.error('Browser speech fallback error:', e);
-                resolve();
+                finish(true);
             }
         });
+    }
+
+    _startBargeInRecognition() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!this.active || this.bargeInRecognition || !SpeechRecognition) return;
+
+        let recognition;
+        try { recognition = new SpeechRecognition(); }
+        catch (_) { return; }
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'en-IN';
+        let finalTranscript = '';
+        let interimTranscript = '';
+        let latestConfidence = 0;
+        const spokenTextAtStart = this.currentSpokenText;
+        this.bargeInRecognition = recognition;
+
+        recognition.onresult = event => {
+            if (!this.active) return;
+            let nextFinal = '';
+            let nextInterim = '';
+            const confidenceSamples = [];
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const transcript = event.results[i][0]?.transcript || '';
+                const userWords = this._removePlaybackEcho(transcript, spokenTextAtStart);
+                if (!userWords) continue;
+                if (event.results[i].isFinal) nextFinal += ` ${userWords}`;
+                else nextInterim += ` ${userWords}`;
+                const confidence = Number(event.results[i][0]?.confidence);
+                if (Number.isFinite(confidence) && confidence > 0) confidenceSamples.push(confidence);
+            }
+            latestConfidence = confidenceSamples.length
+                ? confidenceSamples.reduce((sum, value) => sum + value, 0) / confidenceSamples.length
+                : 0;
+            const newCandidate = `${nextFinal} ${nextInterim}`.trim();
+            if (!newCandidate) return;
+
+            if (!this.bargeInDetected && !this._isForegroundInterruption(newCandidate, latestConfidence)) return;
+
+            if (nextFinal) finalTranscript += ` ${nextFinal}`;
+            interimTranscript = nextInterim;
+            const candidate = `${finalTranscript} ${interimTranscript}`.trim();
+            if (!candidate) return;
+
+            if (!this.bargeInDetected) {
+                this.bargeInDetected = true;
+                this.lastActiveTime = Date.now();
+                this._setState('listening', 'Listening', '');
+                this.activeVoiceResponse?.commit();
+                this.queryController?.abort();
+                this.currentPlaybackStop?.();
+                if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            }
+
+            if (this.bargeInDetected) {
+                if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
+                this.bargeInSilenceTimer = setTimeout(() => {
+                    if (this.bargeInRecognition === recognition) {
+                        try { recognition.stop(); } catch (_) {}
+                    }
+                }, 900);
+            }
+        };
+
+        recognition.onspeechend = () => {
+            if (!this.bargeInDetected) return;
+            if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
+            this.bargeInSilenceTimer = setTimeout(() => {
+                if (this.bargeInRecognition === recognition) {
+                    try { recognition.stop(); } catch (_) {}
+                }
+            }, 650);
+        };
+
+        recognition.onend = () => {
+            if (this.bargeInRecognition === recognition) this.bargeInRecognition = null;
+            if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
+            this.bargeInSilenceTimer = null;
+            if (!this.active || !this.bargeInDetected) return;
+
+            const query = `${finalTranscript} ${interimTranscript}`.trim();
+            this.bargeInDetected = false;
+            this.currentSpokenText = '';
+            if (query) {
+                this.pendingBargeInQuery = query;
+                this._drainPendingBargeInQuery();
+            } else {
+                this._listen();
+            }
+        };
+        recognition.onerror = event => {
+            if (event.error !== 'no-speech' && event.error !== 'aborted') {
+                console.warn('Barge-in recognition error:', event.error);
+            }
+        };
+
+        try {
+            recognition.start();
+        } catch (error) {
+            if (this.bargeInRecognition === recognition) this.bargeInRecognition = null;
+        }
+    }
+
+    _removePlaybackEcho(candidate, spokenReference = this.currentSpokenText) {
+        const normalize = value => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+        const candidateWords = normalize(candidate);
+        const spokenWords = normalize(spokenReference);
+        if (!candidateWords.length || !spokenWords.length) return candidate;
+        const spokenSet = new Set(spokenWords);
+        const shared = candidateWords.filter(word => spokenSet.has(word)).length;
+        if (candidateWords.length === 1) return shared === 1 ? '' : candidate;
+
+        const fillerWords = new Set(['a', 'an', 'and', 'are', 'as', 'be', 'for', 'he', 'i', 'in', 'is', 'it', 'of', 'on', 'or', 'the', 'to', 'was', 'we', 'with', 'you']);
+        let longestEchoRun = 0;
+        for (let i = 0; i < candidateWords.length - 1; i++) {
+            const hasContentWord = !fillerWords.has(candidateWords[i]) || !fillerWords.has(candidateWords[i + 1]);
+            if (!hasContentWord) continue;
+            for (let j = 0; j < spokenWords.length - 1; j++) {
+                let run = 0;
+                while (i + run < candidateWords.length && j + run < spokenWords.length &&
+                       candidateWords[i + run] === spokenWords[j + run]) run++;
+                longestEchoRun = Math.max(longestEchoRun, run);
+            }
+        }
+        // Speech recognition often hears the speaker output as short, imperfect fragments.
+        // Treat substantial lexical overlap as echo, including interruption words.
+        if (shared / candidateWords.length >= 0.7 || longestEchoRun >= 3) return '';
+
+        let prefixLength = 0;
+        while (prefixLength < candidateWords.length && prefixLength < spokenWords.length &&
+               candidateWords[prefixLength] === spokenWords[prefixLength]) prefixLength++;
+        if (prefixLength >= 2) return candidateWords.slice(prefixLength).join(' ');
+        return candidate;
+    }
+
+    _isForegroundInterruption(candidate, confidence = 0) {
+        const words = String(candidate || '').trim().split(/\s+/).filter(Boolean);
+        if (!words.length || (confidence > 0 && confidence < 0.62)) return false;
+
+        const recent = this.recentMicRms.slice(-12);
+        const measured = recent.filter(level => level > 0.0001);
+        const hasMicLevel = measured.length >= 4;
+        const level = measured.length
+            ? measured.reduce((sum, value) => sum + value, 0) / measured.length
+            : 0;
+        const threshold = Math.max(0.012, this.ambientMicRms * 2.2, this.userVoiceRms * 0.45);
+
+        if (hasMicLevel && level < threshold) return false;
+        if (!hasMicLevel) return words.length >= 4 && confidence >= 0.88;
+
+        const commandWords = new Set(['stop', 'wait', 'pause', 'hold']);
+        if (words.length === 1) {
+            return commandWords.has(words[0].toLowerCase()) && confidence >= 0.88 && level >= threshold * 1.4;
+        }
+        if (words.length === 2) {
+            return confidence >= 0.85 && level >= threshold * 1.15;
+        }
+        if (confidence === 0) return words.length >= 4 && level >= threshold * 1.3;
+        return confidence >= 0.72;
+    }
+
+    _stopBargeInRecognition() {
+        if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
+        this.bargeInSilenceTimer = null;
+        const recognition = this.bargeInRecognition;
+        this.bargeInRecognition = null;
+        if (!recognition) return;
+        recognition.onstart = null;
+        recognition.onspeechstart = null;
+        recognition.onspeechend = null;
+        recognition.onresult = null;
+        recognition.onend = null;
+        recognition.onerror = null;
+        try { recognition.abort(); } catch (_) {}
+    }
+
+    _drainPendingBargeInQuery() {
+        if (!this.active || this.queryController || !this.pendingBargeInQuery) return;
+        const query = this.pendingBargeInQuery;
+        this.pendingBargeInQuery = null;
+        this._processQuery(query);
     }
 }
 

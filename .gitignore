@@ -1,0 +1,15 @@
+.env
+*.env
+!.env.example
+data/
+data_seed/
+backups/
+node_modules/
+frontend/vendor/
+frontend/css/tailwind.generated.css
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc
+*.log

@@ -1,6 +1,6 @@
 export class ThemeManager {
     static init() {
-        const saved = localStorage.getItem('theme');
+        const saved = localStorage.getItem('theme') || 'dark';
         const isDark = saved !== 'light';
 
         if (isDark) {
@@ -25,8 +25,15 @@ export class ThemeManager {
 
 export class Toast {
     static show(message, type = 'success') {
-        // Disabled toast notifications from bottom right corner
-        return;
+        // Keep success/info messages compact and make failures visible.
+        const toast = document.createElement('div');
+        toast.className = 'app-toast';
+        toast.dataset.type = type;
+        toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+        toast.textContent = message;
+        document.querySelector('.app-toast')?.remove();
+        document.body.appendChild(toast);
+        setTimeout(() => toast.remove(), type === 'error' ? 6000 : 3000);
     }
 }
 

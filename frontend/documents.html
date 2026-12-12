@@ -3,8 +3,8 @@
 
 <head>
     <script>
-        (function() {
-            const saved = localStorage.getItem('theme');
+        (function () {
+            const saved = localStorage.getItem('theme') || 'dark';
             const isDark = saved !== 'light';
             if (isDark) {
                 document.documentElement.classList.add('dark');
@@ -19,11 +19,11 @@
     </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manage Data - RAG System</title>
-    <link rel="icon" type="image/svg+xml"
-        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🔍</text></svg>">
+    <title>Knowledge Base · RAG PIPELINE</title>
+    <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="/static/css/style.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="/static/css/style.css?v=workspace-header-1" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
@@ -31,84 +31,192 @@
 </head>
 
 <body class="antialiased min-h-screen bg-[var(--bg-main)] selection:bg-primary selection:text-white">
+    <div class="adm-app">
+        <div id="docs-sidebar-backdrop" class="adm-backdrop" hidden></div>
 
-    <!-- Top Navbar -->
-    <nav class="w-full z-50 glass border-b border-[var(--glass-border)] sticky top-0">
-        <div class="px-4 sm:px-6 flex justify-between h-14 items-center">
-            <div class="flex items-center gap-4">
-                <a href="/chat" class="p-2 hover:bg-black/5 dark:hover:bg-white/5 rounded-lg transition"><i
-                        data-lucide="arrow-left" class="w-5 h-5"></i></a>
-                <span class="font-bold text-lg tracking-tight">Data & Collections</span>
-            </div>
-            <div class="flex items-center gap-4">
-                <div id="db-status"
-                    class="hidden sm:flex items-center text-xs font-semibold px-3 py-1 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
-                    Connecting...
-                </div>
-                <button id="theme-toggle" class="p-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition">
-                    <i data-lucide="moon" class="w-5 h-5 dark:hidden"></i>
-                    <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
+        <aside id="docs-sidebar" class="adm-sidebar" aria-label="Knowledge Base Navigation">
+            <div class="adm-sidebar-brand">
+                <a href="/" class="docs-back-link" aria-label="Back to Chat Window">
+                    <i data-lucide="arrow-left" aria-hidden="true"></i>
+                    <span>B A C K</span>
+                </a>
+                <button id="docs-sidebar-close" type="button" class="adm-icon-btn adm-mobile-only"
+                    aria-label="Close navigation">
+                    <i data-lucide="x" class="w-4 h-4"></i>
                 </button>
             </div>
+
+            <div class="adm-nav-group">
+                <span class="adm-nav-label">Knowledge</span>
+                <button type="button" class="adm-nav-item is-active" data-docs-tab="library">
+                    <i data-lucide="files" class="w-4 h-4"></i>
+                    <span>Knowledge Base</span>
+                    <span id="docs-nav-count" class="adm-nav-pill">0</span>
+                </button>
+            </div>
+
+            <div class="adm-sidebar-footer">
+                <div class="adm-nav-group" style="padding:0">
+                    <span class="adm-nav-label">Workspace</span>
+                    <a href="/" class="adm-nav-item">
+                        <i data-lucide="message-square" class="w-4 h-4"></i>
+                        <span>Chat Window</span>
+                    </a>
+                    <a href="/admin/" class="adm-nav-item">
+                        <i data-lucide="shield-check" class="w-4 h-4"></i>
+                        <span>Admin Console</span>
+                    </a>
+                </div>
+            </div>
+        </aside>
+
+        <div class="adm-main">
+            <header class="adm-topbar">
+                <div class="adm-topbar-left">
+                    <button id="docs-menu-toggle" type="button" class="adm-icon-btn adm-mobile-only"
+                        aria-label="Open navigation">
+                        <i data-lucide="menu" class="w-5 h-5"></i>
+                    </button>
+                    <div>
+                        <div class="adm-breadcrumb">Workspace <span>/</span> <strong
+                                id="docs-view-title">Knowledge Base</strong></div>
+                        <p id="docs-view-subtitle" class="adm-topbar-sub">Search and review files used by Chat answers.</p>
+                    </div>
+                </div>
+                <div class="adm-topbar-right">
+                    <span id="db-status" class="adm-health-pill">
+                        <span class="adm-dot"></span>
+                        <span id="db-status-text">Connecting...</span>
+                    </span>
+                    <button id="docs-refresh" type="button" class="adm-btn adm-btn-secondary">
+                        <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                        <span>Refresh</span>
+                    </button>
+                </div>
+            </header>
+
+            <main class="adm-content docs-content">
+                <!-- LIBRARY PANEL -->
+                <section data-docs-panel="library" class="adm-panel">
+                    <div class="docs-library-intro">
+                        <div>
+                            <span class="docs-library-eyebrow">KNOWLEDGE BASE</span>
+                            <h1>Explore your knowledge base</h1>
+                            <p>Search indexed files and versions used to ground Chat answers.</p>
+                        </div>
+                        <div class="docs-library-note">
+                            <i data-lucide="shield-check" class="w-4 h-4" aria-hidden="true"></i>
+                            <span>The Knowledge Base is read-only. <a href="/admin/">Admins manage content in the Admin Console.</a></span>
+                        </div>
+                    </div>
+
+                    <div class="docs-library-layout">
+                    <div class="adm-card docs-library-card">
+                        <div class="adm-table-toolbar">
+                            <div class="adm-search-wrap">
+                                <i data-lucide="search" class="w-4 h-4 adm-search-icon" aria-hidden="true"></i>
+                                <input id="documents-search" type="search"
+                                    placeholder="Search by filename, category, or folder..."
+                                        aria-label="Search knowledge base">
+                            </div>
+                            <div class="adm-filter-group">
+                                <select id="docs-filter-media" aria-label="Filter by media type" class="adm-select">
+                                    <option value="">All media</option>
+                                </select>
+                                <select id="docs-filter-status" aria-label="Filter by status" class="adm-select">
+                                    <option value="">All statuses</option>
+                                    <option value="current">Current</option>
+                                    <option value="historical">Historical</option>
+                                </select>
+                                <select id="docs-sort" aria-label="Sort documents" class="adm-select">
+                                    <option value="name">Sort: Name</option>
+                                    <option value="chunks_desc">Sort: Most chunks</option>
+                                    <option value="version_desc">Sort: Latest version</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="adm-table-wrap">
+                            <table class="adm-table">
+                                <thead>
+                                    <tr>
+                                        <th>Document</th>
+                                        <th>Version</th>
+                                        <th>Status</th>
+                                        <th>Media</th>
+                                        <th>Chunks</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="documents-tbody" aria-busy="true">
+                                    <tr class="adm-loading-row" aria-hidden="true">
+                                        <td><span class="adm-skeleton" style="--skeleton-width:72%"></span><span class="adm-skeleton adm-skeleton-sub" style="--skeleton-width:46%"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:34px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:62px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:56px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:30px"></span></td>
+                                    </tr>
+                                    <tr class="adm-loading-row" aria-hidden="true">
+                                        <td><span class="adm-skeleton" style="--skeleton-width:58%"></span><span class="adm-skeleton adm-skeleton-sub" style="--skeleton-width:38%"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:34px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:62px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:56px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:30px"></span></td>
+                                    </tr>
+                                    <tr class="adm-loading-row" aria-hidden="true">
+                                        <td><span class="adm-skeleton" style="--skeleton-width:65%"></span><span class="adm-skeleton adm-skeleton-sub" style="--skeleton-width:42%"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:34px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:62px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:56px"></span></td>
+                                        <td><span class="adm-skeleton" style="--skeleton-width:30px"></span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <aside class="docs-library-stats" aria-label="Knowledge Base metrics">
+                        <div class="adm-kpi-grid">
+                            <div class="adm-kpi-card docs-kpi-card">
+                                <div class="adm-kpi-head">
+                                    <span>Searchable sections</span>
+                                    <span class="adm-kpi-icon"><i data-lucide="layers" class="w-4 h-4"></i></span>
+                                </div>
+                                <strong id="stat-docs" class="adm-kpi-value">...</strong>
+                                <span class="adm-kpi-foot">Parts of documents used in answers</span>
+                            </div>
+                            <div class="adm-kpi-card docs-kpi-card">
+                                <div class="adm-kpi-head">
+                                    <span>Document versions</span>
+                                    <span class="adm-kpi-icon"><i data-lucide="file-text" class="w-4 h-4"></i></span>
+                                </div>
+                                <strong id="stat-total-docs" class="adm-kpi-value">...</strong>
+                                <span id="stat-docs-foot" class="adm-kpi-foot">Current and older versions</span>
+                            </div>
+                            <div class="adm-kpi-card docs-kpi-card">
+                                <div class="adm-kpi-head">
+                                    <span>Search status</span>
+                                    <span class="adm-kpi-icon"><i data-lucide="activity" class="w-4 h-4"></i></span>
+                                </div>
+                                <strong id="stat-status" class="adm-kpi-value">...</strong>
+                                <span class="adm-kpi-foot">Availability of document search</span>
+                            </div>
+                            <div class="adm-kpi-card docs-kpi-card">
+                                <div class="adm-kpi-head">
+                                    <span>Search model</span>
+                                    <span class="adm-kpi-icon"><i data-lucide="cpu" class="w-4 h-4"></i></span>
+                                </div>
+                                <strong id="stat-embedder" class="adm-kpi-value adm-kpi-model">...</strong>
+                                <span class="adm-kpi-foot">Matches questions to relevant text</span>
+                            </div>
+                        </div>
+                    </aside>
+                    </div>
+                </section>
+
+            </main>
         </div>
-    </nav>
+    </div>
 
-    <main class="max-w-6xl mx-auto px-4 py-8">
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-            <div class="glass p-6 rounded-2xl flex items-center gap-4">
-                <div class="p-3 bg-blue-100 text-blue-600 dark:bg-blue-900/30 rounded-xl"><i data-lucide="layers"></i>
-                </div>
-                <div>
-                    <h3 class="text-sm font-semibold text-[var(--text-muted)]">Indexed Chunks</h3>
-                    <p class="text-2xl font-bold" id="stat-docs">...</p>
-                </div>
-            </div>
-            <div class="glass p-6 rounded-2xl flex items-center gap-4">
-                <div class="p-3 bg-purple-100 text-purple-600 dark:bg-purple-900/30 rounded-xl"><i
-                        data-lucide="server"></i></div>
-                <div>
-                    <h3 class="text-sm font-semibold text-[var(--text-muted)]">Engine Status</h3>
-                    <p class="text-2xl font-bold text-green-500" id="stat-status">...</p>
-                </div>
-            </div>
-            <div class="glass p-6 rounded-2xl flex items-center gap-4">
-                <div class="p-3 bg-cyan-100 text-cyan-600 dark:bg-cyan-900/30 rounded-xl"><i
-                        data-lucide="git-merge"></i></div>
-                <div>
-                    <h3 class="text-sm font-semibold text-[var(--text-muted)]">Embedder</h3>
-                    <p class="text-lg font-bold">BGE-Small</p>
-                </div>
-            </div>
-        </div>
-
-        <!-- Upload Area -->
-        <div class="glass border border-dashed border-[var(--border-color)] hover:border-primary transition-colors duration-300 rounded-3xl p-12 text-center cursor-pointer group"
-            id="drop-zone">
-            <input type="file" id="file-input" class="hidden" accept=".txt,.pdf,.docx">
-            <div
-                class="w-16 h-16 rounded-2xl bg-black/5 dark:bg-white/5 mx-auto flex items-center justify-center mb-6 group-hover:scale-110 transition-transform duration-300">
-                <i data-lucide="upload-cloud"
-                    class="w-8 h-8 text-[var(--text-muted)] group-hover:text-primary transition-colors"></i>
-            </div>
-            <h2 class="text-2xl font-bold mb-2">Upload Knowledge Document</h2>
-            <p class="text-[var(--text-muted)] max-w-md mx-auto">
-                Drag and drop your PDF, DOCX, or TXT files here. They will be automatically parsed, chunked, embedded,
-                and added to the Chroma Vector Store.
-            </p>
-            <button
-                class="mt-6 px-6 py-2.5 rounded-full bg-[var(--text-main)] text-[var(--bg-main)] font-semibold hover:opacity-90 transition">
-                Browse Files
-            </button>
-        </div>
-
-    </main>
-
-    <script type="module" src="/static/js/components/documents.js"></script>
-</body>
-
-</html>
-<script type="module" src="/static/js/components/documents.js"></script>
+    <script type="module" src="/static/js/components/documents.js?v=knowledge-base-1"></script>
 </body>
 
 </html>

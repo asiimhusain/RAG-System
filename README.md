@@ -1,173 +1,113 @@
-# 🧠 Retrieval Augmented Generation (RAG) System
+# RAG Pipeline
 
-A production-ready, high-performance Retrieval-Augmented Generation (RAG) platform featuring **Hybrid Local/Cloud ChromaDB Vector Storage** with automated failover, **Dual-Stage Retrieval** (Dense Embeddings + Multilingual Cross-Encoder Reranking), **Persistent SQLite WAL Chat Sessions**, **Voice Assistant Engine**, and a modern, responsive web UI.
+RAG Pipeline is a self-hosted retrieval-augmented generation workspace for asking questions over an indexed knowledge base. It combines a FastAPI backend, a browser chat UI, Chroma vector search, SQLite application data, and configurable language-model and embedding providers.
 
----
+## What it does
 
-## 🌟 Key System Features
+- **Conversation-aware query planning:** resolves follow-up questions, classifies intent, detects ambiguity, and decomposes complex questions into focused retrieval branches. Model-assisted planning is optional; local planning remains available.
+- **Hybrid retrieval:** combines semantic vector search with lexical search, metadata filters, diversity selection, and optional Jina reranking.
+- **Evidence-aware answers:** checks claims and cited source IDs against retrieved passages, considers source freshness and possible conflicts, and returns a refusal or caveat when the evidence is insufficient.
+- **Focused document analysis:** scope questions to selected files, or compare exactly two selected documents side by side with retrieved evidence excerpts.
+- **Versioned knowledge base:** browse indexed files and versions, search and filter by metadata, and organize content by knowledge base and folder.
+- **Voice and memory:** use voice input or the live voice assistant, and optionally save preferences or recall relevant conversation context.
+- **Admin ingestion:** admins can upload supported files and index administrator-approved HTTPS websites. The document processor handles supported text, office, spreadsheet, archive, image, audio, video, and code formats.
+- **Optional agent tools:** run bounded, permission-gated multi-step tasks when enabled by server configuration and explicitly requested.
 
-- ⚡ **Hybrid Vector Storage Architecture (ChromaDB)**:
-  - **Local ChromaDB (`CHROMA_MODE=local`)**: High-speed, persistent vector store running on local disk in `data/db/` for sub-20ms queries without cloud network latency or billing overhead.
-  - **Chroma Cloud (`CHROMA_MODE=cloud`)**: Hosted enterprise Chroma cluster connection via HTTPS and API key authentication.
-  - **Automatic High-Availability Failover**: If Local ChromaDB encounters initialization, disk, or runtime errors in local or cloud environments (e.g. Azure Container Apps), the backend automatically and seamlessly fails over to Chroma Cloud without throwing errors to the user.
+## Architecture
 
-- 🎯 **Dual-Stage Knowledge Retrieval**:
-  - **Stage 1 (Vector Search)**: Dense semantic search using BAAI / Jina embedding models.
-  - **Stage 2 (Cross-Encoder Reranking)**: Candidate refinement utilizing `jina-reranker-v2-base-multilingual` to maximize context synthesis and eliminate hallucinations.
+```mermaid
+flowchart LR
+    UI[Chat and voice UI] --> API[FastAPI query API]
+    API --> PLAN[Query understanding and planning]
+    PLAN --> ROUTER[RAG architecture router]
+    ROUTER --> RETRIEVE[Hybrid retrieval]
+    RETRIEVE --> CHROMA[(Chroma vector store)]
+    CHROMA --> RERANK[Optional reranker]
+    RERANK --> LLM[OpenAI-compatible model API]
+    ROUTER --> TOOLS[Permission-gated tools]
+    TOOLS --> LLM
+    LLM --> GUARD[Evidence and claim checks]
+    GUARD --> UI
+    API <--> SQLITE[(SQLite history, knowledge catalog, jobs, evaluation, audit)]
+    SQLITE --> PLAN
 
-- 💬 **Persistent Chat Sessions & History**:
-  - Threaded conversation sessions persisted in SQLite (`data/db/chats.db`) configured with Write-Ahead Logging (`WAL` mode) for fast concurrent reads and writes.
-  - In-place conversation renaming and **interactive, compact confirmation popups** for deleting history.
-
-- 🎙️ **Integrated Voice Assistant**:
-  - Real-time voice mode featuring interactive 3D particle audio visualizers, Speech-to-Text dictation, and speech synthesis playback (Edge-TTS / ElevenLabs).
-
-- 🎨 **Modern Dark-Theme UI**:
-  - Borderless ChatGPT/Perplexity-style layout with default dark mode, glassmorphism aesthetics, responsive sidebar, file attachment previews, and SSE streaming responses.
-
----
-
-## 📁 Repository Structure
-
-```
-.
-├── app/
-│   ├── api/              # FastAPI route handlers (/query, /upload, /sessions, /status)
-│   ├── core/             # RAG engine, vector store manager, and document processor
-│   ├── utils/            # DB helpers, chat history manager, and TTS handlers
-│   ├── config.py         # Pydantic environment configuration
-│   └── main.py           # FastAPI ASGI entrypoint
-├── data/
-│   ├── db/               # Local SQLite database & Chroma DB vector storage
-│   └── uploads/          # Temporary document processing storage
-├── frontend/
-│   ├── css/              # Custom styling & animations
-│   ├── js/               # ChatUI components, API services, voice assistant, modal helpers
-│   ├── chat.html         # Main Chat application interface
-│   ├── documents.html    # Knowledge document ingestion manager
-│   └── index.html        # Platform landing page & Resources documentation
-├── tests/                # Automated pytest suite (fallback logic, RAG, history)
-├── Dockerfile            # Container build specification
-├── .dockerignore         # Docker context exclusions
-├── requirements.txt      # Python dependencies
-└── README.md             # Project documentation
+    ADMIN[Admin console] --> CONTENT[Content API]
+    KB[Knowledge Base UI] --> CONTENT
+    CONTENT --> EXTRACT[Extraction, OCR, and chunking]
+    EXTRACT --> EMBED[Remote or optional local embeddings]
+    EMBED --> CHROMA
 ```
 
----
+The default vector store is local ChromaDB. Chroma Cloud is available with `CHROMA_MODE=cloud` and its credentials. Chat history, the knowledge catalog, background jobs, evaluation, and security audit data remain in local SQLite databases even when Chroma Cloud is selected.
 
-## ⚙️ Environment Variables
+## Requirements
 
-Create a `.env` file in the root directory:
+- Python 3.11 or newer
+- An OpenAI-compatible generation API key and a Jina API key for the default remote generation, embedding, and reranking configuration
+- Optional tools for particular media formats, such as Tesseract or FFmpeg, when enabled in configuration
 
-```env
-# FastRouter / OpenAI API Configuration
-OPENAI_API_KEY=your_openai_or_fastrouter_api_key
-OPENAI_BASE_URL=https://openrouter.ai/api/v1
+The default requirements use the Jina API instead of installing a local model runtime. To enable local Sentence Transformers embeddings, install `requirements-local-embeddings.txt` after creating the application environment; local model inference can require substantial disk space and memory.
 
-# Embedding & Reranker API Configuration
-JINA_API_KEY=your_jina_api_key
+## Run locally
 
-# Chroma Vector Database Configuration
-CHROMA_MODE=local                       # "local" (default) or "cloud"
-CHROMA_CLOUD_API_KEY=your_chroma_cloud_key
-CHROMA_TENANT=your_tenant_id
-CHROMA_DATABASE=rag-system
-
-# Optional Voice Synthesis (ElevenLabs)
-ELEVENLABS_API_KEY=your_elevenlabs_key
-ELEVENLABS_VOICE_ID=21m00Tcm4TlvDq8ikWAM
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
----
+If you plan to use local Sentence Transformers embeddings, install the optional dependencies with:
 
-## 💻 Local Setup & Development
-
-### 1. Prerequisites
-- **Python 3.11+**
-- `pip` package manager
-
-### 2. Installation
-```bash
-# Clone repository
-git clone https://github.com/your-repo/rag-system.git
-cd rag-system
-
-# Install dependencies
-pip install -r requirements.txt
+```powershell
+python -m pip install -r requirements-local-embeddings.txt
 ```
 
-### 3. Run Development Server
-```bash
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-Navigate to `http://localhost:8000/chat` in your browser.
+Add the required provider credentials to `.env`. By default, generation uses the OpenRouter-compatible endpoint configured in `OPENAI_BASE_URL`, and embeddings use Jina. Local ChromaDB is selected by default with `CHROMA_MODE=local`.
 
----
+Start the app:
 
-## 🐳 Docker & Cloud Deployment
-
-### Local Docker Build & Execution
-
-```bash
-# Build Docker image
-docker build -t rag-system .
-
-# Run container locally
-docker run -d -p 8000:8000 --env-file .env --name rag-app rag-system
+```powershell
+python -m app.main
 ```
 
-Access the application at `http://localhost:8000`.
+Open <http://127.0.0.1:8000>. The main pages are Chat (`/`), Knowledge Base (`/documents`), and Admin (`/admin`). The FastAPI schema is available at `/docs`.
 
----
+Use the Admin page to add documents or approved websites. The Knowledge Base page is for browsing and filtering indexed content. New installations create empty storage directories automatically.
 
-### Azure Container Apps Deployment
+## Configuration
 
-1. **Push Container to Azure Container Registry (ACR)**:
-   ```bash
-   az acr build --registry <YOUR_ACR_NAME> --image rag-system:latest .
-   ```
+Configuration is read from environment variables or `.env`; `.env` must stay private and should not be committed.
 
-2. **Deploy to Azure Container Apps**:
-   ```bash
-   az containerapp create \
-     --name rag-container-app \
-     --resource-group <YOUR_RESOURCE_GROUP> \
-     --environment <YOUR_ENV_NAME> \
-     --image <YOUR_ACR_NAME>.azurecr.io/rag-system:latest \
-     --target-port 8000 \
-     --ingress external \
-     --env-vars OPENAI_API_KEY=secretref:openai-key JINA_API_KEY=secretref:jina-key CHROMA_MODE=local
-   ```
+| Setting | Purpose |
+| --- | --- |
+| `OPENAI_API_KEY` | Generation API credential; `OPENAI_BASE_URL` selects the compatible provider endpoint. |
+| `JINA_API_KEY` | Default remote embedding and reranking credential. |
+| `CHROMA_MODE` | `local` by default, or `cloud` to use Chroma Cloud for vector data. |
+| `CHROMA_API_KEY`, `CHROMA_TENANT`, `CHROMA_DATABASE` | Chroma Cloud connection details. |
+| `DATA_DIR` | Root for generated uploads and application databases; defaults to the project `data/` folder. |
+| `PERF_LOCAL_EMBEDDING_PATH` | Optional path to a locally available Sentence Transformers model. |
+| `APP_ACCESS_PASSWORD`, `APP_ADMIN_PASSWORD` | Owner and administrator credentials. Configure strong unique values for remote deployments. |
 
-3. **Persistent Volume Mounting (Recommended for SQLite & Local Vector Storage)**:
-   Mount an **Azure File Share** to `/app/data` to ensure SQLite chat sessions and local vector database indexes persist across container updates.
+See `.env.example` for the full set of retrieval, memory, voice, ingestion, security, and performance options.
 
----
+## Data and deployment
 
-## 🌐 API Reference
+Generated data is stored under `data/` by default:
 
-| Endpoint | Method | Description |
-| :--- | :--- | :--- |
-| `/api/v1/query` | `POST` | Execute RAG pipeline with SSE response streaming |
-| `/api/v1/upload` | `POST` | Upload PDF, DOCX, or TXT document for background ingestion |
-| `/api/v1/status` | `GET` | Get engine status, document count, and Chroma DB mode |
-| `/api/v1/sessions` | `GET` | List all historical chat sessions |
-| `/api/v1/sessions/{id}/messages` | `GET` | Retrieve message history and source citations for a session |
-| `/api/v1/sessions/{id}` | `PUT` | Rename chat session title |
-| `/api/v1/sessions/{id}` | `DELETE` | Delete chat session and its stored history |
+- `data/uploads/` holds uploaded source files and temporary ingestion files.
+- `data/db/` holds the Chroma index and SQLite databases for chat history, knowledge metadata, jobs, evaluation, and security auditing.
 
----
+Both folders are runtime data and are excluded from source control. To reset a local installation, stop the RAG server and clear the contents of these folders; this permanently removes application databases, indexes, and uploaded files. Back up these folders before resetting if the data matters.
 
-## 🧪 Testing
+For production, point `DATA_DIR` at a persistent writable volume and keep regular backups. The local Chroma and SQLite stores are designed for a single application instance; do not share the same local data directory across multiple server instances. Using Chroma Cloud moves only vector storage to the cloud; SQLite data still needs a persistent local volume. Set `APP_PRODUCTION=true`, configure strong owner and administrator passwords, and review the production security settings in `.env.example` before exposing the app remotely.
 
-Run the automated test suite with `pytest`:
+## Project layout
 
-```bash
-python -m pytest
+```text
+app/                  FastAPI routes, retrieval, generation, storage, and security
+frontend/             Chat, Knowledge Base, Admin, and static assets
+scripts/              Evaluation command-line utilities
+data/                 Runtime uploads and generated databases (ignored by Git)
+requirements.txt      Python application dependencies
 ```
-
----
-
-## 📄 License
-
-Distributed under the MIT License. See `LICENSE` for details.
