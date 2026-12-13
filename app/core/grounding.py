@@ -13,6 +13,9 @@ from app.core.multimodal import source_locator
 
 CITATION=re.compile(r"\[S(\d{1,6})\]",re.I)
 NUMBER=re.compile(r"(?<![\w])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?:%|\b)")
+RESUME_TERMS=re.compile(r"\b(?:resume|r\u00e9sum\u00e9|cv|curriculum vitae)\b",re.I)
+RESUME_EVALUATION_TERMS=re.compile(r"\b(?:rate|rating|rated|score|scoring|scored|evaluate|evaluation|assess\w*|review|suitable|fit|how good)\b",re.I)
+SUBJECTIVE_RESUME_SCORE=re.compile(r"\bestimated\s+resume\s+(?:score|rating)\s*:\s*(?:100|[1-9]?\d)\s*(?:/|out of)\s*100\b",re.I)
 NOISE=set("what which when where how why tell give explain describe about according document documents source sources knowledge base file files please summary summarize current latest recent updated information many much detail details compare relationship report answer".split())
 REFUSAL="I couldn't verify a supported answer from the available knowledge-base evidence. Please provide a more relevant source or clarify the question."
 
@@ -23,6 +26,11 @@ def concepts(text):
 
 def normalized(text):
     return " ".join(str(text).split())
+
+
+def resume_evaluation_requested(query):
+    """Recognize explicit requests to assess a resume or CV."""
+    return bool(RESUME_TERMS.search(str(query)) and RESUME_EVALUATION_TERMS.search(str(query)))
 
 
 def source_id(doc):
@@ -131,7 +139,17 @@ def numeric_tokens(text):
     return {m.group().replace(",","").lstrip("+") for m in NUMBER.finditer(text)}
 
 
-def validate_review(answer,claims,review,sources):
+def claim_numeric_tokens(text,query):
+    # Only an explicitly labeled estimate on a resume-evaluation request is
+    # subjective. Keep all other numbers subject to the normal source check.
+    if resume_evaluation_requested(query):
+        plain=re.sub(r"[*_`]", "", text)
+        plain=SUBJECTIVE_RESUME_SCORE.sub("",plain,count=1)
+        return numeric_tokens(plain)
+    return numeric_tokens(text)
+
+
+def validate_review(answer,claims,review,sources,query=""):
     source_map={source_id(d):d for d in sources}
     agent_ids={d["metadata"].get("agent_evidence_id"):source_id(d) for d in sources if d["metadata"].get("agent_evidence_id")}
     valid_ids=set(source_map)
@@ -142,6 +160,7 @@ def validate_review(answer,claims,review,sources):
     if any(n!=str(int(n)) for n in CITATION.findall(answer)) or re.search(r"\[s\d+\]",answer):invalid.append("noncanonical citation")
     result={"valid":False,"claims":[],"invalid_citations":invalid,"missing_information":[],"conflicts":[],"unverified_claims":len(claims)}
     if not isinstance(review,dict) or not isinstance(review.get("claims"),list):return result
+    estimated_scores=SUBJECTIVE_RESUME_SCORE.findall(re.sub(r"[*_`]", "", answer)) if resume_evaluation_requested(query) else []
     rows=review["claims"]
     if any(not isinstance(row,dict) or type(row.get("id")) is not int for row in rows):return result
     ids=[row["id"] for row in rows]
@@ -153,7 +172,7 @@ def validate_review(answer,claims,review,sources):
         evidence=quotes_valid(row.get("evidence"),source_map)
         cited={f"S{int(n)}" for n in CITATION.findall(claim["text"])}
         quoted={item["source"] for item in evidence}
-        numeric=numeric_tokens(claim["text"])
+        numeric=claim_numeric_tokens(claim["text"],query if len(estimated_scores)==1 else "")
         evidence_numbers=set().union(*(numeric_tokens(e["quote"]) for e in evidence)) if evidence else set()
         # Source location numbers are allowed only for explicit locator claims.
         if re.search(r"\b(?:page|slide|version|date|as of|row|line)\b",claim["text"],re.I):
@@ -180,13 +199,13 @@ def validate_review(answer,claims,review,sources):
     return result
 
 
-def repair_reviewed_citations(answer,claims,review,sources):
+def repair_reviewed_citations(answer,claims,review,sources,query=""):
     """Repair only references for claims the reviewer independently supported.
 
     The normal validator still checks every claim, source quote, dependency
     and number. Never repair unknown or malformed citation IDs.
     """
-    original=validate_review(answer,claims,review,sources)
+    original=validate_review(answer,claims,review,sources,query)
     if original["valid"] or original["invalid_citations"] or not claims:
         return answer,original
     if not isinstance(review,dict) or not isinstance(review.get("claims"),list):
@@ -227,7 +246,7 @@ def repair_reviewed_citations(answer,claims,review,sources):
         for old,new in zip(claims,candidate_claims)
     ):
         return answer,original
-    checked=validate_review(candidate,candidate_claims,review,sources)
+    checked=validate_review(candidate,candidate_claims,review,sources,query)
     if checked["valid"] or checked["unverified_claims"]<original["unverified_claims"]:
         checked["citations_repaired"]=True
         return candidate,checked
@@ -305,7 +324,7 @@ async def recover_supported_answer(generator,query,sources,checked):
     claims=claims_from(candidate)
     try:review=await generator.grounding_review(query,candidate,claims,sources)
     except Exception:return None
-    candidate,report=repair_reviewed_citations(candidate,claims,review,sources)
+    candidate,report=repair_reviewed_citations(candidate,claims,review,sources,query)
     if not report["valid"]:return None
     return candidate,report
 
@@ -368,7 +387,7 @@ async def ground_answer(generator,query,sources,history,retrieval,response_style
         except Exception:review=None
         if review is None:
             report["review_status"]="unavailable";break
-        draft,checked=repair_reviewed_citations(draft,claims,review,sources)
+        draft,checked=repair_reviewed_citations(draft,claims,review,sources,query)
         report.update(checked)
         supported_count=sum(c["status"]=="supported" for c in checked["claims"])
         if supported_count and (best is None or supported_count>best[0]):best=(supported_count,checked)
