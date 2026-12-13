@@ -52,7 +52,7 @@ Chat attachments are extracted into temporary request context and are not embedd
 - An OpenAI-compatible generation API key and a Jina API key for the default remote generation, embedding, and reranking configuration
 - Optional tools for particular media formats, such as Tesseract or FFmpeg, when enabled in configuration
 
-The default requirements use the Jina API instead of installing a local model runtime. The code supports local Sentence Transformers embeddings through `PERF_LOCAL_EMBEDDING_PATH`, but the optional dependency manifest is absent from this checkout. Install a compatible `sentence-transformers` runtime manually before selecting that mode.
+The default requirements use the Jina API instead of installing a local model runtime. To use local Sentence Transformers embeddings, install `requirements-local-embeddings.txt` and set `PERF_LOCAL_EMBEDDING_PATH` to an available model directory. Local model inference can require substantial disk space and memory.
 
 ## Run locally
 
@@ -63,7 +63,7 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-The Dockerfile still copies `requirements-local-embeddings.txt`, which is absent from this checkout. Restore that manifest before building the Docker image. Once restored, `--build-arg INSTALL_LOCAL_EMBEDDINGS=true` enables the local embedding dependencies; the Azure deploy script accepts `-EnableLocalEmbeddings` for the same option.
+For a Docker image with local embedding support, build it with `--build-arg INSTALL_LOCAL_EMBEDDINGS=true`. The Azure deploy script accepts `-EnableLocalEmbeddings` to pass the same build option; leave it off for the smaller default image.
 
 Add the required provider credentials to `.env`. By default, generation uses the OpenRouter-compatible endpoint configured in `OPENAI_BASE_URL`, and embeddings use Jina. Local ChromaDB is selected by default with `CHROMA_MODE=local`.
 

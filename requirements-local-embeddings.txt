@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Optional CPU/GPU-capable local embedding runtime.
+sentence-transformers>=5,<6
