@@ -1,6 +1,6 @@
 import ApiService from '../services/api.js?v=chat-attachments-1';
 import { Toast, ThemeManager } from './utils.js';
-import VoiceAssistant from './voice_assistant.js?v=response-duration-1';
+import VoiceAssistant from './voice_assistant.js?v=voice-interruption-1';
 import {ExperienceUI} from './experience.js?v=chat-attachments-1';
 
 // Use a distinct Sarvam persona from the Simran voice used by Voice Assistant.

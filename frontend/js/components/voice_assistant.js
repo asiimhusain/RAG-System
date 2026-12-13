@@ -25,6 +25,10 @@ export default class VoiceAssistant {
         this.bargeInDetected = false;
         this.pendingBargeInQuery = null;
         this.bargeInSilenceTimer = null;
+        this.bargeInRestartTimer = null;
+        this.bargeInRestartAttempts = 0;
+        this.bargeInSpeechActive = false;
+        this.bargeInSpeechRms = [];
         this.currentSpokenText = '';
         this.currentPlaybackStop = null;
         this.currentMicRms = 0;
@@ -37,6 +41,7 @@ export default class VoiceAssistant {
         this.pendingSpeechQueue = null;
         this.audioContext = null;
         this.analyser = null;
+        this.audioSource = null;
         this.micStream = null;
         this.audioPlayer = null;
 
@@ -80,6 +85,9 @@ export default class VoiceAssistant {
 
         this.active = true;
         this.conversationLog = [];
+        this.bargeInDetected = false;
+        this.bargeInSpeechActive = false;
+        this.bargeInSpeechRms = [];
         this.smoothedLevel = 0;
         this.lastActiveTime = Date.now();
         this.currentMicRms = 0;
@@ -92,6 +100,9 @@ export default class VoiceAssistant {
         if (this.container) this.container.classList.remove('hidden');
 
         this.onStateChange(true);
+        // Start the audio context in the mic button's user gesture before awaiting
+        // permission, so browser autoplay rules do not suspend the level analyser.
+        this._initAudioAnalyser();
 
         // Request microphone for audio visualizer
         try {
@@ -120,6 +131,8 @@ export default class VoiceAssistant {
         this.queryController?.abort();
         this.pendingBargeInQuery = null;
         this.bargeInDetected = false;
+        this.bargeInSpeechActive = false;
+        this.bargeInSpeechRms = [];
         this.mainSpeechActive = false;
         this.mainSpeechRmsSamples = [];
         this.state = 'idle';
@@ -163,8 +176,12 @@ export default class VoiceAssistant {
         }
 
         // Stop analyser
+        if (this.audioSource) {
+            try { this.audioSource.disconnect(); } catch (e) {}
+            this.audioSource = null;
+        }
         if (this.audioContext) {
-            try { this.audioContext.close(); } catch (e) {}
+            try { this.audioContext.close()?.catch(() => {}); } catch (e) {}
             this.audioContext = null;
             this.analyser = null;
         }
@@ -196,15 +213,26 @@ export default class VoiceAssistant {
 
     _initAudioAnalyser() {
         try {
-            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
-            this.analyser = this.audioContext.createAnalyser();
-            this.analyser.fftSize = 256;
-            this.frequencyData = new Uint8Array(this.analyser.frequencyBinCount);
-            this.timeDomainData = new Float32Array(this.analyser.fftSize);
-            const source = this.audioContext.createMediaStreamSource(this.micStream);
-            source.connect(this.analyser);
-            const resumePromise = this.audioContext.resume?.();
-            resumePromise?.catch(() => {});
+            if (!this.audioContext) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContextClass) return;
+                this.audioContext = new AudioContextClass();
+            }
+            if (!this.analyser) {
+                this.analyser = this.audioContext.createAnalyser();
+                this.analyser.fftSize = 256;
+                this.frequencyData = new Uint8Array(this.analyser.frequencyBinCount);
+                this.timeDomainData = new Float32Array(this.analyser.fftSize);
+            }
+            if (this.micStream && !this.audioSource) {
+                this.audioSource = this.audioContext.createMediaStreamSource(this.micStream);
+                this.audioSource.connect(this.analyser);
+            }
+            if (this.audioContext.state !== 'running') {
+                this.audioContext.resume()?.catch(error => {
+                    console.warn('AudioContext resume failed:', error);
+                });
+            }
         } catch (e) {
             console.warn('AudioContext init failed:', e);
         }
@@ -287,7 +315,14 @@ export default class VoiceAssistant {
             const targetLevel = this._getAudioLevel();
             this.currentMicRms = this._getMicRms();
             this.recentMicRms.push(this.currentMicRms);
-            if (this.recentMicRms.length > 30) this.recentMicRms.shift();
+            if (this.recentMicRms.length > 45) this.recentMicRms.shift();
+            if (this.bargeInSpeechActive && this.bargeInRecognition) {
+                this.bargeInSpeechRms.push(this.currentMicRms);
+                if (this.bargeInSpeechRms.length > 45) this.bargeInSpeechRms.shift();
+                if (!this.bargeInDetected && this._hasForegroundMicLevel(this.bargeInSpeechRms)) {
+                    this._activateBargeIn();
+                }
+            }
             if (this.mainSpeechActive && this.currentMicRms > 0) this.mainSpeechRmsSamples.push(this.currentMicRms);
             if (!this.mainSpeechActive && !this.bargeInDetected && this.currentMicRms > 0 &&
                 (this.state === 'listening' || this.state === 'processing')) {
@@ -898,30 +933,62 @@ export default class VoiceAssistant {
         });
     }
 
+    _scheduleBargeInRecognitionRestart() {
+        if (!this.active || !this.currentPlaybackStop || this.bargeInRecognition || this.bargeInDetected ||
+            this.bargeInRestartTimer || this.bargeInRestartAttempts >= 5) return;
+
+        const delay = Math.min(250 * (2 ** this.bargeInRestartAttempts), 1500);
+        this.bargeInRestartAttempts += 1;
+        this.bargeInRestartTimer = setTimeout(() => {
+            this.bargeInRestartTimer = null;
+            if (this.active && this.currentPlaybackStop && !this.bargeInRecognition && !this.bargeInDetected) {
+                this._startBargeInRecognition();
+            }
+        }, delay);
+    }
+
     _startBargeInRecognition() {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!this.active || this.bargeInRecognition || !SpeechRecognition) return;
 
         let recognition;
         try { recognition = new SpeechRecognition(); }
-        catch (_) { return; }
+        catch (_) {
+            this._scheduleBargeInRecognitionRestart();
+            return;
+        }
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.lang = 'en-IN';
         let finalTranscript = '';
         let interimTranscript = '';
         let latestConfidence = 0;
+        let recognitionStartedAt = 0;
+        let canRestart = true;
         const spokenTextAtStart = this.currentSpokenText;
         this.bargeInRecognition = recognition;
 
+        recognition.onstart = () => {
+            recognitionStartedAt = Date.now();
+        };
+
+        recognition.onspeechstart = () => {
+            if (!this.active || this.bargeInRecognition !== recognition || this.bargeInDetected) return;
+            this.bargeInSpeechRms = [];
+            this.bargeInSpeechActive = true;
+        };
+
         recognition.onresult = event => {
-            if (!this.active) return;
+            if (!this.active || this.bargeInRecognition !== recognition) return;
+            this.bargeInRestartAttempts = 0;
             let nextFinal = '';
             let nextInterim = '';
             const confidenceSamples = [];
             for (let i = event.resultIndex; i < event.results.length; i++) {
                 const transcript = event.results[i][0]?.transcript || '';
-                const userWords = this._removePlaybackEcho(transcript, spokenTextAtStart);
+                const userWords = this.bargeInDetected
+                    ? transcript
+                    : this._removePlaybackEcho(transcript, spokenTextAtStart);
                 if (!userWords) continue;
                 if (event.results[i].isFinal) nextFinal += ` ${userWords}`;
                 else nextInterim += ` ${userWords}`;
@@ -934,22 +1001,14 @@ export default class VoiceAssistant {
             const newCandidate = `${nextFinal} ${nextInterim}`.trim();
             if (!newCandidate) return;
 
-            if (!this.bargeInDetected && !this._isForegroundInterruption(newCandidate, latestConfidence)) return;
-
-            if (nextFinal) finalTranscript += ` ${nextFinal}`;
+            if (nextFinal) finalTranscript = `${finalTranscript} ${nextFinal}`.trim();
             interimTranscript = nextInterim;
             const candidate = `${finalTranscript} ${interimTranscript}`.trim();
             if (!candidate) return;
 
-            if (!this.bargeInDetected) {
-                this.bargeInDetected = true;
-                this.lastActiveTime = Date.now();
-                this._setState('listening', 'Listening', '');
-                this.activeVoiceResponse?.commit();
-                this.queryController?.abort();
-                this.currentPlaybackStop?.();
-                if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-            }
+            if (!this.bargeInDetected && !this._isForegroundInterruption(candidate, latestConfidence)) return;
+
+            if (!this.bargeInDetected) this._activateBargeIn();
 
             if (this.bargeInDetected) {
                 if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
@@ -962,20 +1021,36 @@ export default class VoiceAssistant {
         };
 
         recognition.onspeechend = () => {
-            if (!this.bargeInDetected) return;
+            if (this.bargeInRecognition !== recognition) return;
+            this.bargeInSpeechActive = false;
+            if (!this.bargeInDetected) {
+                finalTranscript = '';
+                interimTranscript = '';
+                return;
+            }
             if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
             this.bargeInSilenceTimer = setTimeout(() => {
                 if (this.bargeInRecognition === recognition) {
                     try { recognition.stop(); } catch (_) {}
                 }
-            }, 650);
+            }, 900);
         };
 
         recognition.onend = () => {
-            if (this.bargeInRecognition === recognition) this.bargeInRecognition = null;
+            if (this.bargeInRecognition !== recognition) return;
+            this.bargeInRecognition = null;
+            this.bargeInSpeechActive = false;
+            this.bargeInSpeechRms = [];
             if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
             this.bargeInSilenceTimer = null;
-            if (!this.active || !this.bargeInDetected) return;
+            if (!this.active) return;
+            if (!this.bargeInDetected) {
+                if (recognitionStartedAt && Date.now() - recognitionStartedAt >= 5000) {
+                    this.bargeInRestartAttempts = 0;
+                }
+                if (canRestart) this._scheduleBargeInRecognitionRestart();
+                return;
+            }
 
             const query = `${finalTranscript} ${interimTranscript}`.trim();
             this.bargeInDetected = false;
@@ -988,6 +1063,9 @@ export default class VoiceAssistant {
             }
         };
         recognition.onerror = event => {
+            if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(event.error)) {
+                canRestart = false;
+            }
             if (event.error !== 'no-speech' && event.error !== 'aborted') {
                 console.warn('Barge-in recognition error:', event.error);
             }
@@ -997,6 +1075,7 @@ export default class VoiceAssistant {
             recognition.start();
         } catch (error) {
             if (this.bargeInRecognition === recognition) this.bargeInRecognition = null;
+            this._scheduleBargeInRecognitionRestart();
         }
     }
 
@@ -1034,33 +1113,43 @@ export default class VoiceAssistant {
 
     _isForegroundInterruption(candidate, confidence = 0) {
         const words = String(candidate || '').trim().split(/\s+/).filter(Boolean);
-        if (!words.length || (confidence > 0 && confidence < 0.62)) return false;
+        if (!words.length || (confidence > 0 && confidence < 0.55)) return false;
 
-        const recent = this.recentMicRms.slice(-12);
-        const measured = recent.filter(level => level > 0.0001);
-        const hasMicLevel = measured.length >= 4;
-        const level = measured.length
-            ? measured.reduce((sum, value) => sum + value, 0) / measured.length
-            : 0;
-        const threshold = Math.max(0.012, this.ambientMicRms * 2.2, this.userVoiceRms * 0.45);
+        return this._hasForegroundMicLevel();
+    }
 
-        if (hasMicLevel && level < threshold) return false;
-        if (!hasMicLevel) return words.length >= 4 && confidence >= 0.88;
-
-        const commandWords = new Set(['stop', 'wait', 'pause', 'hold']);
-        if (words.length === 1) {
-            return commandWords.has(words[0].toLowerCase()) && confidence >= 0.88 && level >= threshold * 1.4;
+    _hasForegroundMicLevel(samples = this.recentMicRms) {
+        const threshold = Math.max(0.012, this.ambientMicRms * 2.2, this.userVoiceRms * 0.5);
+        let consecutiveLoudFrames = 0;
+        for (const level of samples.slice(-45)) {
+            consecutiveLoudFrames = level >= threshold ? consecutiveLoudFrames + 1 : 0;
+            if (consecutiveLoudFrames >= 4) return true;
         }
-        if (words.length === 2) {
-            return confidence >= 0.85 && level >= threshold * 1.15;
-        }
-        if (confidence === 0) return words.length >= 4 && level >= threshold * 1.3;
-        return confidence >= 0.72;
+        // Require a sustained signal above 50% of the calibrated voice level; never
+        // accept a recognized phrase when the microphone level is unavailable.
+        return false;
+    }
+
+    _activateBargeIn() {
+        if (!this.active || this.bargeInDetected) return;
+        this.bargeInDetected = true;
+        this.bargeInSpeechActive = false;
+        this.lastActiveTime = Date.now();
+        this._setState('listening', 'Listening', '');
+        this.activeVoiceResponse?.commit();
+        this.queryController?.abort();
+        this.currentPlaybackStop?.();
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     }
 
     _stopBargeInRecognition() {
         if (this.bargeInSilenceTimer) clearTimeout(this.bargeInSilenceTimer);
         this.bargeInSilenceTimer = null;
+        this.bargeInSpeechActive = false;
+        this.bargeInSpeechRms = [];
+        if (this.bargeInRestartTimer) clearTimeout(this.bargeInRestartTimer);
+        this.bargeInRestartTimer = null;
+        this.bargeInRestartAttempts = 0;
         const recognition = this.bargeInRecognition;
         this.bargeInRecognition = null;
         if (!recognition) return;
