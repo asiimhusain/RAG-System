@@ -60,14 +60,14 @@ def response_key(req,plan,docs,history,analysis):
     if (not settings.PERF_CACHE_ENABLED or not settings.PERF_RESPONSE_CACHE or not settings.GROUNDING_ENABLED
         or plan.route!="documents" or plan.direct_answer() is not None or not docs
         or req.memory_mode!="off" or history or getattr(history,"memory","")
-        or req.external_tools or getattr(req,"regenerate",False) or analysis.get("agent") or SENSITIVE.search(req.query)
+        or getattr(req,"regenerate",False) or analysis.get("agent") or SENSITIVE.search(req.query)
         or time_sensitive(req.query)):
         return None
     # Use identical retrieved evidence (including citations, dates and provenance).
     from app.core.security import identity
     return digest([identity().namespace,settings.SECURITY_PII_MASKING,settings.SECURITY_PROMPT_SCREEN,canonical_intent(req.query),canonical_intent(plan.standalone_query),
                    req.filters.model_dump(mode="json") if req.filters else None,req.architecture,
-                   req.top_k,req.top_n,getattr(req,"research_mode","balanced"),getattr(req,"generation_model",None),getattr(req,"document_ids",[]),getattr(req,"compare_documents",False),docs,settings.GENERATION_MODEL,settings.PERF_MODEL_PRICES,
+                   req.top_k,req.top_n,getattr(req,"research_mode","balanced"),getattr(req,"response_style","balanced"),getattr(req,"generation_model",None),getattr(req,"document_ids",[]),getattr(req,"compare_documents",False),docs,settings.GENERATION_MODEL,settings.PERF_MODEL_PRICES,
                    settings.PERF_FALLBACK_MODELS,settings.PERF_ECONOMY_MODEL,settings.PERF_CONTEXT_WINDOW,settings.GROUNDING_MAX_REVISIONS,
                    settings.GROUNDING_MAX_CLAIMS,settings.PERF_MAX_OUTPUT_TOKENS])
 

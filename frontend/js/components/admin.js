@@ -51,12 +51,16 @@ export class AdminUI {
         this.pendingDelete = null;
         this.activeTab = 'overview';
         this.activity = [];
+        this.notifications = [];
+        this.notificationsRefreshing = false;
+        this.notificationsTimer = null;
 
         ThemeManager.init();
         globalThis.lucide?.createIcons();
 
         this.bindAuth();
         this.bindNavigation();
+        this.bindNotifications();
         this.bindDocuments();
         this.bindChatHistory();
         this.bindIngest();
@@ -84,6 +88,142 @@ export class AdminUI {
         });
         byId('admin-logout')?.addEventListener('click', () => this.logout());
         byId('admin-refresh')?.addEventListener('click', () => this.refresh());
+    }
+
+    bindNotifications() {
+        const toggle = byId('admin-notifications-toggle');
+        const panel = byId('admin-notifications-panel');
+        toggle?.addEventListener('click', event => {
+            event.stopPropagation();
+            const opening = panel?.hidden;
+            if (panel) panel.hidden = !opening;
+            toggle.setAttribute('aria-expanded', String(!!opening));
+            if (opening) this.refreshNotifications();
+        });
+        byId('admin-notifications-mark-all')?.addEventListener('click', () => this.markAllNotificationsRead());
+        document.addEventListener('click', event => {
+            if (panel && !panel.hidden && !event.target.closest('.adm-notification-wrap')) {
+                panel.hidden = true;
+                toggle?.setAttribute('aria-expanded', 'false');
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && panel && !panel.hidden) {
+                panel.hidden = true;
+                toggle?.setAttribute('aria-expanded', 'false');
+                toggle?.focus();
+            }
+        });
+    }
+
+    startNotificationPolling() {
+        if (this.notificationsTimer) clearInterval(this.notificationsTimer);
+        this.notificationsTimer = setInterval(() => {
+            this.refreshNotifications();
+            this.refreshStatus();
+        }, 30000);
+    }
+
+    async refreshNotifications() {
+        if (this.notificationsRefreshing) return;
+        this.notificationsRefreshing = true;
+        try {
+            const rows = await adminRequest('notifications?limit=60');
+            this.notifications = Array.isArray(rows) ? rows : [];
+            this.renderNotifications();
+        } catch (error) {
+            if (error.status === 401) this.showLogin(true);
+            else if (!this.notifications.length) {
+                const list = byId('admin-notifications-list');
+                if (list) list.textContent = 'Notifications are temporarily unavailable.';
+            }
+        } finally {
+            this.notificationsRefreshing = false;
+        }
+    }
+
+    renderNotifications() {
+        const list = byId('admin-notifications-list');
+        const badge = byId('admin-notification-count');
+        const toggle = byId('admin-notifications-toggle');
+        const unread = this.notifications.filter(item => !item.read).length;
+        if (badge) {
+            badge.textContent = unread > 9 ? '9+' : String(unread);
+            badge.hidden = unread === 0;
+        }
+        const markAll = byId('admin-notifications-mark-all');
+        if (markAll) markAll.disabled = unread === 0;
+        toggle?.setAttribute('aria-label', unread ? `Open notifications, ${unread} unread` : 'Open notifications');
+        if (!list) return;
+        list.replaceChildren();
+        if (!this.notifications.length) {
+            const empty = document.createElement('p');
+            empty.className = 'adm-empty-note';
+            empty.textContent = 'You are all caught up.';
+            list.appendChild(empty);
+            return;
+        }
+        const icons = { indexing_success: 'circle-check', indexing_failed: 'triangle-alert', system: 'activity' };
+        for (const item of this.notifications) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = `adm-notification-item${item.read ? '' : ' is-unread'}`;
+            row.setAttribute('aria-label', `${item.title}. ${item.message}${item.read ? '' : '. Mark as read.'}`);
+            const iconWrap = document.createElement('span');
+            iconWrap.className = `adm-notification-icon ${item.kind === 'indexing_failed' ? 'is-error' : item.kind === 'indexing_success' ? 'is-success' : ''}`;
+            const icon = document.createElement('i');
+            icon.setAttribute('data-lucide', icons[item.kind] || 'bell');
+            icon.setAttribute('aria-hidden', 'true');
+            iconWrap.appendChild(icon);
+            const content = document.createElement('span');
+            content.className = 'adm-notification-copy';
+            const title = document.createElement('strong');
+            title.textContent = item.title || 'Notification';
+            const message = document.createElement('span');
+            message.textContent = item.message || '';
+            const time = document.createElement('time');
+            time.className = 'adm-notification-time';
+            time.textContent = this.formatNotificationTime(item.created_at);
+            content.append(title, message, time);
+            row.append(iconWrap, content);
+            row.addEventListener('click', () => { if (!item.read) this.markNotificationRead(item.id); });
+            list.appendChild(row);
+        }
+        globalThis.lucide?.createIcons();
+    }
+
+    formatNotificationTime(value) {
+        if (!value) return '';
+        const raw = String(value);
+        const date = new Date(raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`);
+        return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    }
+
+    async markNotificationRead(id) {
+        try {
+            await adminRequest(`notifications/${encodeURIComponent(id)}/read`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}'
+            });
+            const item = this.notifications.find(row => String(row.id) === String(id));
+            if (item) item.read = true;
+            this.renderNotifications();
+        } catch (error) {
+            if (error.status === 401) this.showLogin(true);
+            else this.message(error.message || 'Could not update notification.', true);
+        }
+    }
+
+    async markAllNotificationsRead() {
+        try {
+            await adminRequest('notifications/read-all', {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}'
+            });
+            this.notifications.forEach(item => { item.read = true; });
+            this.renderNotifications();
+        } catch (error) {
+            if (error.status === 401) this.showLogin(true);
+            else this.message(error.message || 'Could not update notifications.', true);
+        }
     }
 
     bindNavigation() {
@@ -228,6 +368,10 @@ export class AdminUI {
         if (loginView) loginView.hidden = !show;
         if (dashView) dashView.hidden = show;
         if (navbar) navbar.hidden = true;
+        if (show && this.notificationsTimer) {
+            clearInterval(this.notificationsTimer);
+            this.notificationsTimer = null;
+        }
         if (show) {
             byId('admin-username')?.focus();
         }
@@ -240,10 +384,13 @@ export class AdminUI {
             this.showLogin(false);
             this.logActivity('Signed in to Admin Console');
             await this.refreshDocuments();
+            await this.refreshNotifications();
+            this.startNotificationPolling();
         } catch (error) {
             if (error.status === 401) {
                 this.showLogin(true);
             } else {
+                this.setNotificationHealth(false, 'System status is unavailable');
                 this.showLogin(false);
                 this.message(error.message, true);
             }
@@ -267,6 +414,7 @@ export class AdminUI {
             this.showLogin(false);
             this.logActivity('Authenticated as ' + username);
             await this.refresh();
+            this.startNotificationPolling();
         } catch (error) {
             if (errEl) {
                 errEl.textContent = error.message;
@@ -287,6 +435,8 @@ export class AdminUI {
         this.message('');
         this.chatSessions = [];
         this.documents = [];
+        this.notifications = [];
+        this.renderNotifications();
         if (byId('admin-password')) byId('admin-password').value = '';
         this.showLogin(true);
     }
@@ -313,6 +463,16 @@ export class AdminUI {
             pill.classList.add(status === 'RUNNING' ? 'is-online' : 'is-offline');
             pillText.textContent = status === 'RUNNING' ? 'Index Online' : 'Offline';
         }
+        this.setNotificationHealth(status === 'RUNNING', status === 'RUNNING' ? 'System is online' : `System status: ${status}`);
+    }
+
+    setNotificationHealth(online, text) {
+        const health = byId('admin-notification-health');
+        if (!health) return;
+        health.classList.toggle('is-online', online);
+        health.classList.toggle('is-offline', !online);
+        const label = health.querySelector('span:last-child');
+        if (label) label.textContent = text;
     }
 
     message(text, error = false, type = null) {
@@ -332,7 +492,7 @@ export class AdminUI {
     }
 
     async refresh() {
-        const tasks = [this.refreshStatus(), this.refreshDocuments()];
+        const tasks = [this.refreshStatus(), this.refreshDocuments(), this.refreshNotifications()];
         if (this.activeTab === 'chat-history') tasks.push(this.refreshChatHistory());
         await Promise.all(tasks);
     }
@@ -433,6 +593,7 @@ export class AdminUI {
             this.applyStatus(row);
         } catch (error) {
             if (error.status === 401) { this.showLogin(true); return; }
+            this.setNotificationHealth(false, 'System status is unavailable');
             this.message(error.message, true);
         }
     }

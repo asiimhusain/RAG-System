@@ -1536,27 +1536,6 @@ summary:focus-visible {
     font-size: 13px;
 }
 
-.settings-permissions {
-    border-top: 1px solid var(--border-color);
-    padding-top: 15px;
-    margin-top: 18px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.settings-permissions label {
-    width: 100%;
-    line-height: 1.5;
-    font-size: 12px;
-    color: var(--text-muted);
-}
-
-.settings-secondary-action {
-    font-size: 12px !important;
-    padding: 8px 12px !important;
-}
-
 .settings-footer {
     display: flex;
     justify-content: flex-end;
@@ -2361,6 +2340,203 @@ summary:focus-visible {
     align-items: center;
     justify-content: center;
     cursor: pointer;
+}
+
+.adm-notification-wrap {
+    position: relative;
+    flex: 0 0 auto;
+}
+
+.adm-notification-toggle {
+    position: relative;
+    background: var(--bg-surface);
+}
+
+.adm-notification-count {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--bg-main);
+    border-radius: 999px;
+    background: #ef4444;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.adm-notification-count[hidden] {
+    display: none;
+}
+
+.adm-notification-panel {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    width: min(380px, calc(100vw - 28px));
+    max-height: min(620px, calc(100dvh - 100px));
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .2);
+}
+
+.adm-notification-panel[hidden] {
+    display: none;
+}
+
+.adm-notification-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 15px 16px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.adm-notification-header h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.adm-notification-header p {
+    margin: 3px 0 0;
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.adm-notification-mark-all {
+    border: 0;
+    padding: 3px 0;
+    background: transparent;
+    color: var(--workspace-action);
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.adm-notification-mark-all:hover,
+.adm-notification-mark-all:focus-visible {
+    text-decoration: underline;
+}
+
+.adm-notification-mark-all:disabled {
+    color: var(--text-muted);
+    opacity: .55;
+    text-decoration: none;
+    cursor: default;
+}
+
+.adm-notification-health {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 16px;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.adm-notification-health.is-online .adm-dot {
+    background: #10b981;
+}
+
+.adm-notification-health.is-offline .adm-dot {
+    background: #ef4444;
+}
+
+.adm-notification-list {
+    min-height: 84px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.adm-notification-list > .adm-empty-note {
+    margin: 0;
+    padding: 24px 16px;
+    text-align: center;
+}
+
+.adm-notification-item {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 10px;
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    padding: 12px 16px;
+    background: transparent;
+    color: var(--text-main);
+    text-align: left;
+    cursor: pointer;
+}
+
+.adm-notification-item:hover,
+.adm-notification-item:focus-visible {
+    background: color-mix(in srgb, var(--text-main) 5%, transparent);
+}
+
+.adm-notification-item.is-unread {
+    background: color-mix(in srgb, var(--workspace-action) 6%, transparent);
+}
+
+.adm-notification-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--text-main) 7%, transparent);
+    color: var(--text-muted);
+}
+
+.adm-notification-icon.is-success {
+    color: #10b981;
+}
+
+.adm-notification-icon.is-error {
+    color: #ef4444;
+}
+
+.adm-notification-icon svg {
+    width: 15px;
+    height: 15px;
+}
+
+.adm-notification-copy {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.adm-notification-copy strong {
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.adm-notification-copy > span {
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.adm-notification-time {
+    color: var(--text-muted);
+    font-size: 10px;
 }
 
 .adm-content {
@@ -3382,6 +3558,15 @@ summary:focus-visible {
         width: 100%;
         min-width: 0;
     }
+
+    .adm-notification-wrap {
+        justify-self: start;
+    }
+
+    .adm-notification-panel {
+        left: 0;
+        right: auto;
+    }
 }
 
 /* Simple Centered Admin Login (matches reference image) */
@@ -3767,6 +3952,7 @@ summary:focus-visible {
 .message-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 3px;
     margin-top: 7px;
 }
@@ -3795,6 +3981,55 @@ summary:focus-visible {
 .message-action-button:hover {
     color: var(--text-main);
     background: color-mix(in srgb, var(--text-main) 8%, transparent);
+}
+
+.message-action-button.is-selected {
+    color: var(--text-main);
+    background: color-mix(in srgb, var(--text-main) 14%, transparent);
+}
+
+.message-action-button:disabled {
+    cursor: not-allowed;
+    opacity: .45;
+}
+
+.message-feedback-reasons {
+    display: flex;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 3px 0 2px;
+}
+
+.message-feedback-reasons[hidden] {
+    display: none;
+}
+
+.message-feedback-reason {
+    border: 1px solid color-mix(in srgb, var(--text-main) 14%, transparent);
+    border-radius: 999px;
+    padding: 4px 9px;
+    background: color-mix(in srgb, var(--text-main) 4%, transparent);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.message-feedback-reason:hover,
+.message-feedback-reason:focus-visible {
+    border-color: color-mix(in srgb, var(--text-main) 34%, transparent);
+    color: var(--text-main);
+}
+
+.message-feedback-reason:focus-visible {
+    outline: 2px solid var(--text-muted);
+    outline-offset: 1px;
+}
+
+.message-feedback-reason:disabled {
+    cursor: not-allowed;
+    opacity: .55;
 }
 
 .message-action-button:focus-visible {
@@ -4699,5 +4934,139 @@ summary:focus-visible {
 
     .adm-website-row .adm-btn {
         justify-content: center;
+    }
+}
+
+.chat-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin: 0 0 6px;
+}
+
+.chat-attachments[hidden] {
+    display: none !important;
+}
+
+.chat-attachment-chip,
+.message-attachment-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: min(100%, 280px);
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--composer-border, var(--border-color));
+    border-radius: 10px;
+    background: var(--bg-surface, var(--bg-main));
+    color: var(--text-main);
+    font-size: 12px;
+}
+
+.chat-attachment-chip > span,
+.message-attachment-chip > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chat-attachment-chip > svg,
+.message-attachment-chip > svg {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 auto;
+    color: var(--text-muted);
+}
+
+.chat-attachment-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex: 0 0 auto;
+    border-radius: 7px;
+    color: var(--text-muted);
+}
+
+.chat-attachment-remove:hover {
+    background: var(--composer-control-hover);
+    color: var(--text-main);
+}
+
+.chat-attachment-remove svg {
+    width: 13px;
+    height: 13px;
+}
+
+.rag-composer.is-file-dragover {
+    border-color: var(--composer-accent);
+    background: color-mix(in srgb, var(--composer-surface) 86%, var(--composer-accent) 14%);
+}
+
+.rag-composer.is-file-dragover::after {
+    position: absolute;
+    z-index: 20;
+    inset: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px dashed var(--composer-accent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--composer-surface) 92%, transparent);
+    color: var(--text-main);
+    content: "Drop files to attach";
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: none;
+}
+
+.message-attachment-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 9px;
+}
+
+.message-attachment-chip {
+    max-width: min(100%, 280px);
+    background: color-mix(in srgb, var(--bg-main) 78%, transparent);
+}
+
+@media (max-width: 560px) {
+    .chat-attachment-chip,
+    .message-attachment-chip {
+        max-width: min(100%, 220px);
+    }
+}
+.smooth-cursor {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 22px;
+    height: 24px;
+    pointer-events: none;
+    z-index: 2147483647;
+    transform: translate(-50%, -50%);
+    color: var(--text-main);
+}
+
+body.smooth-cursor-active *,
+body.smooth-cursor-active a,
+body.smooth-cursor-active button {
+    cursor: none !important;
+}
+
+html:not(.dark) .smooth-cursor {
+    color: #111827;
+}
+
+html.dark .smooth-cursor {
+    color: #c0f010;
+}
+
+@media (hover: none) and (pointer: coarse) {
+    .smooth-cursor {
+        display: none;
     }
 }

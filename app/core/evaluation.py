@@ -165,10 +165,6 @@ def provider_call(service,model):
             with trace.lock:row["latency_ms"]=round(elapsed*1000,3)
         provider_observed(service,success,elapsed)
 
-def note_unpriced(service,model="unknown"):
-    trace=_current.get()
-    if trace:trace.begin(service,model)
-
 def observe_answer(query,answer,docs,analysis):
     if not settings.EVAL_ENABLED:return
     try:

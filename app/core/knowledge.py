@@ -237,7 +237,7 @@ def inspect_knowledge(records,limit=None):
 
 
 def gap_from_analysis(analysis,sources):
-    if analysis.get("route")!="documents" or analysis.get("agent",{}).get("external_requested"):return None
+    if analysis.get("route")!="documents":return None
     grounding=analysis.get("grounding",{})
     if not sources:reason="no_sources"
     elif grounding.get("status") in {"insufficient_evidence","extractive_fallback","partial_verified"}:reason=grounding["status"]

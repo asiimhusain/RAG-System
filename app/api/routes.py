@@ -5,43 +5,47 @@ import base64
 import httpx
 import asyncio
 import time
+import re
 import threading
 from pathlib import Path
 from datetime import date
 from collections import OrderedDict
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Form
 from fastapi.responses import StreamingResponse, Response
-from typing import List
+from typing import List, Literal
 from app.config import settings
 from app.core.document_processor import DocumentProcessor, profile_document
-from app.core.multimodal import SUPPORTED, MediaError, fetch_website
+from app.core.multimodal import SUPPORTED, IMAGES, MediaError, fetch_website
 from app.core.vector_store import VectorStoreManager, embedding_cache_stats
 from app.core.retriever import RetrieverReranker
 from app.core.generator import AnswerGenerator
 from app.core.query_processor import QueryProcessor, local_plan, calculation_expression, DOCUMENT_CUE, GENERAL_CUE
 from app.core.chat_history import ChatHistoryManager
 from app.core.memory import build_context, preference_from, title_for, MemoryContext, recall_request, recall_answer
-from app.core.grounding import prepare_evidence, ground_answer, REFUSAL, append_warnings
-from app.core.agent import Agent, external_request, tool_catalog, public_apis
+from app.core.grounding import prepare_evidence, ground_answer, REFUSAL, append_warnings, concepts
+from app.core.agent import Agent
 from app.core.architectures import choose_architecture
 from app.core.document_catalog import scoped_identity
 from app.core.knowledge import KnowledgeRegistry, KnowledgeError, quality_catalog, inspect_knowledge, gap_from_analysis
 from app.core.knowledge_sync import validate_source, approved_databases, sync_claimed
 from app.api.schemas import (
     QueryRequest, QueryResponse, StatusResponse, DocumentChunk, 
-    ChatSession, ChatMessage, RenameSessionRequest, MemorySettingsRequest, MemoryPreferenceRequest
+    ChatSession, ChatMessage, RenameSessionRequest
 )
 from app.utils.logger import get_logger
 from app.core.performance import response_cache, response_key, retrieval_cache, rerank_cache, selected_model, configured_models, selected_profile
 from app.core.evaluation import EvaluationStore, benchmark, benchmark_summary, observe_answer
 from app.core.security import injection_signals, filter_evidence, redact, redact_value, StreamingRedactor, audit, audit_rows, provider_health, scan_file, ScanError
 from app.core.job_queue import JobQueue, QueueFull, run_job
-from app.core.provider_keys import embedding_api_keys
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+CHAT_ATTACHMENT_EXTENSIONS=frozenset({".pdf",".docx",".xlsx",".csv",".txt"})|frozenset(IMAGES)
+CHAT_ATTACHMENT_MAX_FILES=5
+EXTRACT_TEXT_REQUEST=re.compile(r"\b(?:extract|show|print|return|give|transcribe|ocr)\b.{0,80}\b(?:all|full|complete)?\s*(?:the\s+)?(?:text|content|words?)\b|\b(?:all|full|complete)\s+(?:the\s+)?(?:text|content)\b",re.I|re.S)
 
 # Lazy load helper functions for Core System components
 _doc_processor = None
@@ -120,16 +124,30 @@ def get_query_processor():
         return _query_processor
 
 
-def experience_metadata(req):
-    return {"research_mode":req.research_mode,"generation_model":req.generation_model,"document_ids":req.document_ids,
+def experience_metadata(req, feedback_preferences=None):
+    feedback_preferences=feedback_preferences or {}
+    return {"research_mode":feedback_preferences.get("selected_research_mode",req.research_mode),
+            "effective_research_mode":req.research_mode,
+            "response_style":feedback_preferences.get("selected_response_style",req.response_style),
+            "effective_response_style":req.response_style,
+            "feedback_adaptation":feedback_preferences.get("feedback_adaptation",{}),
+            "generation_model":req.generation_model,"document_ids":req.document_ids,
             "compare_documents":req.compare_documents,"filters":req.filters.model_dump(mode="json",exclude_none=True) if req.filters else {},
             "architecture":req.architecture,"memory_mode":req.memory_mode}
+
+def apply_feedback_preferences(req):
+    selected_research_mode=req.research_mode
+    selected_response_style=req.response_style
+    guidance=get_chat_history().feedback_guidance(req.session_id) if req.session_id else {}
+    if req.research_mode=="auto":req.research_mode=guidance.get("research_mode","fast")
+    if req.response_style=="auto":req.response_style=guidance.get("response_style","balanced")
+    return {"selected_research_mode":selected_research_mode,
+            "selected_response_style":selected_response_style,
+            "feedback_adaptation":guidance}
 
 def enforce_query_security(req):
     if req.generation_model and req.generation_model not in configured_models():
         raise HTTPException(422,"Select a configured model.")
-    if req.document_ids and (req.external_tools or external_request(req.query)):
-        raise HTTPException(422,"Document-specific searches do not use external tools.")
     if req.document_ids:
         req.architecture="hybrid"
         req.memory_mode="off"
@@ -150,33 +168,147 @@ def enforce_query_security(req):
         raise HTTPException(422,"Request contains a suspected instruction-override pattern. Rephrase the question.")
 
 
-async def prepare_query(req, history):
+def structured_attachment_text(extracted):
+    text=str(extracted)
+    media_type=getattr(extracted,"media_type","text")
+    if media_type=="pdf" and getattr(extracted,"page_starts",None):
+        starts=list(extracted.page_starts)
+        pages=[]
+        for index,start in enumerate(starts):
+            end=starts[index+1] if index+1<len(starts) else len(text)
+            page=text[start:end].strip()
+            pages.append(f"### Page {index+1}\n\n{page}" if page else f"### Page {index+1}\n\n_(No readable text on this page.)_")
+        return "\n\n".join(pages)
+    spans=getattr(extracted,"spans",())
+    if media_type=="spreadsheet" and spans:
+        sheets={}
+        for start,end,metadata in spans:
+            value=text[start:end].strip()
+            if value:sheets.setdefault(metadata.get("sheet") or "Table",[]).append(value)
+        if sheets:return "\n\n".join(f"### Sheet: {name}\n\n"+"\n".join(rows) for name,rows in sheets.items())
+    if media_type=="image":
+        recognized=[]
+        for start,end,metadata in spans:
+            if metadata.get("evidence_type")!="ocr":continue
+            value=text[start:end].strip()
+            value=re.sub(r"^OCR transcript:\s*","",value,count=1,flags=re.I)
+            if value:recognized.append(value)
+        return "\n".join(recognized)
+    return text
+
+
+def full_attachment_extraction(query):
+    return bool(EXTRACT_TEXT_REQUEST.search(query))
+
+
+def full_attachment_answer(query,attachments):
+    if attachments and all(item["media_type"]=="image" for item in attachments):
+        content="\n\n".join(structured_attachment_text(item["text"]) for item in attachments).strip()
+        return content or "No readable text was detected in the image."
+    title="## Extracted content" if full_attachment_extraction(query) else "## File content"
+    sections=[title]
+    for item in attachments:
+        sections.append(f"### {item['name']}\n\n{structured_attachment_text(item['text'])}")
+    return "\n\n".join(sections)
+
+
+async def process_chat_attachments(files):
+    if not files:raise MediaError("Choose at least one file to attach.")
+    total_size=0;processed=[]
+    try:
+        if len(files)>CHAT_ATTACHMENT_MAX_FILES:raise MediaError("Attach up to five files at a time.")
+        settings.UPLOAD_DIR.mkdir(parents=True,exist_ok=True)
+        processor=await run_in_threadpool(get_doc_processor)
+        for upload in files:
+            filename=str(upload.filename or "").replace("\\","/").rsplit("/",1)[-1].strip()
+            if not filename or len(filename)>255 or any(ord(char)<32 for char in filename):
+                raise MediaError("One of the attached files has an invalid filename.")
+            extension=Path(filename).suffix.lower()
+            if extension not in CHAT_ATTACHMENT_EXTENSIONS:
+                raise MediaError(f"{filename} is not supported. Attach an image, PDF, Excel, TXT or Word file.")
+            path=settings.UPLOAD_DIR/("chat-"+uuid.uuid4().hex+extension)
+            size=0
+            try:
+                with path.open("xb") as target:
+                    while True:
+                        chunk=await upload.read(1024*1024)
+                        if not chunk:break
+                        size+=len(chunk);total_size+=len(chunk)
+                        if total_size>settings.MAX_UPLOAD_BYTES:
+                            raise MediaError("Attached files exceed the 20 MB total limit.")
+                        target.write(chunk)
+                if size==0:raise MediaError(f"{filename} is empty.")
+                try:await run_in_threadpool(scan_file,str(path),filename)
+                except ScanError as exc:raise MediaError(f"{filename} was blocked by the file safety scan.") from exc
+                try:extracted=await run_in_threadpool(processor.extract_text_content,str(path),filename)
+                except MediaError:raise
+                except Exception as exc:raise MediaError(f"{filename} could not be read. Check that it is a supported, unprotected file.") from exc
+                try:
+                    profile=await run_in_threadpool(profile_document,extracted,filename)
+                    chunks=await run_in_threadpool(processor.chunk_text,extracted,filename,None,None,None,profile)
+                except Exception as exc:raise MediaError(f"{filename} could not be prepared for question answering.") from exc
+                media_type=getattr(extracted,"media_type","text")
+                documents=[]
+                for chunk in chunks:
+                    metadata={**chunk.metadata,"source_file":filename,"media_type":media_type,"chat_attachment":True}
+                    metadata.setdefault("evidence_type","chat_attachment")
+                    documents.append({"content":chunk.page_content,"metadata":metadata,"score":None})
+                processed.append({"name":filename,"media_type":media_type,"warnings":list(getattr(extracted,"warnings",[]) or []),"text":extracted,"documents":documents})
+            finally:
+                path.unlink(missing_ok=True)
+    finally:
+        await asyncio.gather(*(upload.close() for upload in files),return_exceptions=True)
+    if not processed:raise MediaError("No readable files were attached.")
+    return processed
+
+
+def rank_attachment_documents(query,attachments,limit=8):
+    documents=[doc for attachment in attachments for doc in attachment["documents"]]
+    if not documents:return []
+    query_terms=concepts(query)
+    scored=[]
+    for index,doc in enumerate(documents):
+        content_terms=concepts(doc.get("content",""))
+        score=len(query_terms&content_terms)/max(1,len(query_terms))
+        scored.append((score,index,doc))
+    if query_terms and any(score>0 for score,_,_ in scored):
+        scored.sort(key=lambda item:(-item[0],item[1]))
+    return [doc for _,_,doc in scored[:max(1,min(int(limit),20))]]
+
+
+async def prepare_query(req, history, attached_files=None):
     if req.filters and req.filters.knowledge_base_id:
         _,clean=validate_knowledge_scope(req.filters.knowledge_base_id,req.filters.folder or "")
         if req.filters.folder is not None:req.filters.folder=clean
     filters = req.filters.conditions() if req.filters else ()
-    requested_external=external_request(req.query)
-    preference=preference_from(req.query)
-    recall=recall_request(req.query)
-    if req.document_ids:
+    attachment_mode=attached_files is not None
+    preference=None if attachment_mode else preference_from(req.query)
+    recall=None if attachment_mode else recall_request(req.query)
+    if attachment_mode:
+        plan=local_plan(req.query,getattr(history,"planner_history",history),force_documents=True)
+        plan.route="documents";plan.architecture_answer=None
+        architecture_trace={"requested":"attached_files","selected":"temporary_file_context","reason":"Attached files are processed for this answer only","reflection_requested":False}
+        if full_attachment_extraction(req.query):
+            plan.architecture_answer=full_attachment_answer(req.query,attached_files)
+            docs=[]
+        else:docs=rank_attachment_documents(req.query,attached_files,req.top_n or 8)
+    elif req.document_ids:
         plan=local_plan(req.query,force_documents=True)
         plan.route="documents"
         plan.architecture_answer=None
-    elif requested_external:
-        plan=local_plan(req.query,force_documents=True)
     elif (preference or recall) and settings.MEMORY_ENABLED:
         plan=local_plan(req.query)
     elif req.research_mode=="fast":
         plan=local_plan(req.query,getattr(history,"planner_history",history),force_documents=bool(filters) or req.architecture not in {"auto","hybrid"})
     else:
         processor = await run_in_threadpool(get_query_processor)
-        plan = await processor.plan(req.query, getattr(history,"planner_history",history), force_documents=bool(filters) or bool(requested_external) or (settings.RAG_ARCHITECTURES_ENABLED and req.architecture not in {"auto","hybrid"}) or (settings.AGENT_ENABLED and req.architecture=="agentic_rag"))
-    architecture_trace=None
+        plan = await processor.plan(req.query, getattr(history,"planner_history",history), force_documents=bool(filters) or (settings.RAG_ARCHITECTURES_ENABLED and req.architecture not in {"auto","hybrid"}) or (settings.AGENT_ENABLED and req.architecture=="agentic_rag"))
+    if not attachment_mode:architecture_trace=None
     memory_trace=getattr(history,"trace",None)
-    if recall and settings.MEMORY_ENABLED and not req.document_ids:
+    if not attachment_mode and recall and settings.MEMORY_ENABLED and not req.document_ids:
         plan.route="general";plan.intent="conversation";plan.architecture_answer=recall_answer(history,recall)
         return plan,[],{**plan.public(),"memory":memory_trace or {}}
-    if preference and settings.MEMORY_ENABLED and not req.document_ids:
+    if not attachment_mode and preference and settings.MEMORY_ENABLED and not req.document_ids:
         plan.route="general";plan.intent="conversation"
         if req.memory_mode=="off" or (memory_trace and memory_trace.get("mode")=="off"):
             plan.architecture_answer="Memory is disabled. Enable memory to save this preference."
@@ -190,14 +322,9 @@ async def prepare_query(req, history):
         analysis["memory"]["preference_saved"]=plan.architecture_answer.startswith("Saved your preference:")
         return plan,[],analysis
     agent_trace=None
-    if requested_external and not settings.AGENT_ENABLED:
-        plan.route="documents";plan.architecture_answer="The Phase 8 tool agent is disabled in server configuration."
-        return plan,[],{**plan.public(),"agent":{"status":"disabled","steps":[],"stop_reason":"server_disabled"}}
-    if requested_external:
-        plan.route="documents"
-    if plan.route == "documents":
+    if plan.route == "documents" and not attachment_mode:
         selected,reason=choose_architecture(req.architecture,plan,plan.standalone_query,filters)
-        use_agent=settings.AGENT_ENABLED and (requested_external is not None or req.architecture=="agentic_rag" or (settings.RAG_ARCHITECTURES_ENABLED and selected=="agentic_rag"))
+        use_agent=settings.AGENT_ENABLED and (req.architecture=="agentic_rag" or (settings.RAG_ARCHITECTURES_ENABLED and selected=="agentic_rag"))
         if req.document_ids:
             retriever=await run_in_threadpool(get_retriever)
             n=min(req.top_n or 4, max(1,20//len(req.document_ids)))
@@ -214,12 +341,11 @@ async def prepare_query(req, history):
                 docs.extend(returned[:n])
             architecture_trace={"requested":"hybrid","selected":"hybrid","reason":"independent retrieval for selected document versions","reflection_requested":False}
         elif use_agent:
-            # Explicit external tools do not initialize or search the private index.
-            direct_tool=bool(requested_external or calculation_expression(req.query))
+            direct_tool=bool(calculation_expression(req.query))
             retriever=None if direct_tool else await run_in_threadpool(get_retriever)
             generator=None if direct_tool else await run_in_threadpool(get_generator)
-            docs,agent_trace,direct=await Agent(retriever,generator).run(req.query,plan,filters,req.top_k,req.top_n,req.external_tools)
-            architecture_trace={"requested":req.architecture,"selected":"agentic_rag","reason":"external tool request" if requested_external else reason,
+            docs,agent_trace,direct=await Agent(retriever,generator).run(req.query,plan,filters,req.top_k,req.top_n)
+            architecture_trace={"requested":req.architecture,"selected":"agentic_rag","reason":reason,
                                 "steps":[{"action":step["tool"],"status":step["status"]} for step in agent_trace["steps"]],"reflection_requested":False}
             if direct is not None:plan.architecture_answer=direct
         elif req.research_mode=="fast" and req.architecture in {"auto","hybrid"}:
@@ -235,7 +361,7 @@ async def prepare_query(req, history):
             retriever = await run_in_threadpool(get_retriever)
             docs = await retriever.async_retrieve_and_rerank(
                 req.query, top_k=req.top_k, top_n=req.top_n, filters=filters, plan=plan,allow_rerank=req.research_mode!="fast")
-    else:
+    elif not attachment_mode:
         docs = []
     docs,blocked=filter_evidence(docs)
     if blocked:
@@ -245,19 +371,25 @@ async def prepare_query(req, history):
     docs=redact_value(docs)
     analysis = plan.public()
     analysis["experience"]=experience_metadata(req)
+    if attachment_mode:
+        analysis["attachments"]=[{"name":item["name"],"media_type":item["media_type"],"warnings":item["warnings"]} for item in attached_files]
+        analysis["attachment_extraction"]=full_attachment_extraction(req.query)
     analysis["security"]={"blocked_evidence":blocked,"pii_masking":settings.SECURITY_PII_MASKING}
     analysis["knowledge_scope"]={"knowledge_base_id":req.filters.knowledge_base_id if req.filters else None,
                                  "folder":req.filters.folder if req.filters else None}
     if memory_trace is not None:analysis["memory"]=memory_trace
     if architecture_trace is not None:analysis["architecture"]=architecture_trace
     if agent_trace is not None:analysis["agent"]=agent_trace
-    explicit_document_request=bool(req.document_ids or filters or (DOCUMENT_CUE.search(req.query) and not GENERAL_CUE.search(req.query)))
+    explicit_document_request=bool(attachment_mode or req.document_ids or filters or (DOCUMENT_CUE.search(req.query) and not GENERAL_CUE.search(req.query)))
     if plan.route=="documents":
         docs,relevance=prepare_evidence(plan.standalone_query,docs)
         if settings.GROUNDING_ENABLED:
-            analysis["grounding"]={"status":"skipped_fast_mode" if req.research_mode=="fast" else "pending","retrieval":relevance}
+            status="direct_file_extraction" if analysis.get("attachment_extraction") else "skipped_fast_mode" if req.research_mode=="fast" else "pending"
+            analysis["grounding"]={"status":status,"retrieval":relevance}
         if plan.architecture_answer is not None:
-            if settings.GROUNDING_ENABLED and docs and all(d["metadata"].get("evidence_type") in {"sql_result","calculator_result","document_catalog"} for d in docs):
+            if analysis.get("attachment_extraction"):
+                pass
+            elif settings.GROUNDING_ENABLED and docs and all(d["metadata"].get("evidence_type") in {"sql_result","calculator_result","document_catalog"} for d in docs):
                 plan.architecture_answer=append_warnings(plan.architecture_answer+" "+" ".join(f"[{d['metadata']['citation_id']}]" for d in docs),[],relevance)
                 analysis["grounding"].update(status="computed",confidence="moderate" if relevance["freshness_warnings"] else "high",
                     confidence_method="deterministic tool result; source accuracy is not independently established")
@@ -304,7 +436,7 @@ async def verified_answer(generator,req,plan,docs,history,analysis):
         answer,report=cached
         analysis["performance"]={"response_cache":"hit","method":"conservative normalized intent and identical evidence"}
     else:
-        answer,report=await ground_answer(generator,plan.standalone_query,docs,history,analysis["grounding"]["retrieval"])
+        answer,report=await ground_answer(generator,plan.standalone_query,docs,history,analysis["grounding"]["retrieval"],req.response_style)
         if key:
             analysis["performance"]={"response_cache":"miss"}
             if report.get("status")=="verified" and not report.get("conflicts") and not report.get("retrieval",{}).get("freshness_warnings"):
@@ -325,58 +457,30 @@ async def conversation_context(req,session_id):
     return await build_context(db,session_id,req.query,req.memory_mode,allow_remote=req.research_mode!="fast")
 
 
-@router.get("/agent/tools")
-def agent_tools():
-    return {"enabled":settings.AGENT_ENABLED,"model_planner":settings.AGENT_MODEL_PLANNER,
-            "max_steps":settings.AGENT_MAX_STEPS,"tools":tool_catalog(),
-            "external":{"requires_request_opt_in":True,"web_search":bool(settings.AGENT_WEB_ENABLED and embedding_api_keys()),
-                        "website_hosts_configured":bool(settings.MULTIMODAL_WEBSITE_HOSTS.strip()),
-                        "public_api_names":sorted(public_apis())}}
-
-
-@router.get("/memory/settings")
-def memory_settings():
-    return {**get_chat_history().memory_settings(),"available":settings.MEMORY_ENABLED}
-
-
-@router.put("/memory/settings")
-def update_memory_settings(req:MemorySettingsRequest):
-    return get_chat_history().update_memory_settings(req.enabled,req.cross_session)
-
-
-@router.get("/memory")
-def list_memory(session_id:str|None=None,limit:int=200,offset:int=0):
-    if not 1<=limit<=200 or not 0<=offset<=10000:raise HTTPException(400,"Invalid pagination")
-    return {"items":get_chat_history().list_memory(session_id,limit,offset)}
-
-
-@router.post("/memory/preferences",status_code=201)
-def save_memory_preference(req:MemoryPreferenceRequest):
-    db=get_chat_history()
-    if not settings.MEMORY_ENABLED or not db.memory_settings()["enabled"]:raise HTTPException(409,"Memory is disabled")
-    try:return {"id":db.save_preference(req.text)}
-    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
-
-
-@router.delete("/memory/items/{item_id}")
-def delete_memory_item(item_id:int):
-    if not get_chat_history().delete_memory(item_id):raise HTTPException(404,"Memory item not found")
-    return {"deleted":True}
-
-
-@router.delete("/memory")
-def clear_memory(session_id:str|None=None):
-    return {"deleted":get_chat_history().clear_memory(session_id)}
-
-
 def update_job(job_id, status, **details):
     with _JOB_LOCK:
-        _UPLOAD_JOBS[job_id] = {"status": status, **details}
+        job={**_UPLOAD_JOBS.get(job_id,{}),**details,"status":status}
+        _UPLOAD_JOBS[job_id] = job
         while len(_UPLOAD_JOBS) > 200:
             completed = next((k for k, v in _UPLOAD_JOBS.items() if v["status"] in {"indexed", "failed"}), None)
             if completed is None:
                 break
             _UPLOAD_JOBS.pop(completed)
+    if status in {"indexed","failed"}:
+        filename=job.get("filename") or job.get("source_file") or "Document"
+        record_ingestion_notification(status,filename,job.get("detail"))
+
+
+def record_ingestion_notification(status,filename,detail=None):
+    success=status=="indexed"
+    try:
+        get_chat_history().add_admin_notification(
+            "indexing_success" if success else "indexing_failed",
+            "Indexing complete" if success else "Indexing failed",
+            f"{filename} was added to the knowledge base." if success else f"{filename}: {detail or 'Indexing failed. Please retry after checking the backend.'}"
+        )
+    except Exception:
+        logger.exception("Could not save the Admin indexing notification")
 
 
 def process_file_background(job_id, processor, extracted, filename, category, document_date, profile, base="default",folder=""):
@@ -392,12 +496,19 @@ def process_file_background(job_id, processor, extracted, filename, category, do
 
 
 def queued_ingestion(payload):
-    processor=get_doc_processor()
-    docdate=date.fromisoformat(payload["document_date"]) if payload["document_date"] else None
-    args=(processor,payload["extracted"],payload["filename"],payload["category"],docdate,payload["profile"])
-    if payload["base"]=="default" and not payload["folder"]:
-        return get_vector_store().ingest_document(*args)
-    return get_vector_store().ingest_document(*args,knowledge_base_id=payload["base"],folder=payload["folder"])
+    filename=payload.get("filename") or "Document"
+    try:
+        processor=get_doc_processor()
+        docdate=date.fromisoformat(payload["document_date"]) if payload["document_date"] else None
+        args=(processor,payload["extracted"],filename,payload["category"],docdate,payload["profile"])
+        if payload["base"]=="default" and not payload["folder"]:
+            result=get_vector_store().ingest_document(*args)
+        else:result=get_vector_store().ingest_document(*args,knowledge_base_id=payload["base"],folder=payload["folder"])
+    except Exception:
+        record_ingestion_notification("failed",filename)
+        raise
+    record_ingestion_notification("indexed",filename)
+    return result
 
 
 def submit_ingestion(background_tasks,job_id,processor,extracted,filename,category,document_date,profile,base,folder):
@@ -410,7 +521,7 @@ def submit_ingestion(background_tasks,job_id,processor,extracted,filename,catego
             # normal low-latency execution without waiting for its poll.
             background_tasks.add_task(run_job,queue,queued_ingestion,job_id)
         else:
-            update_job(job_id,"queued")
+            update_job(job_id,"queued",filename=filename)
             background_tasks.add_task(process_file_background,job_id,processor,extracted,filename,category,document_date,profile,base,folder)
 
 @router.post("/upload", status_code=202)
@@ -930,6 +1041,7 @@ async def query_system(req: QueryRequest):
     """Executes the full RAG pipeline: retrieval -> reranking -> LLM generation with history."""
     logger.info("Query received")
     request_started_at = time.perf_counter()
+    feedback_preferences=apply_feedback_preferences(req)
     enforce_query_security(req)
     
     # Check or generate session_id
@@ -951,19 +1063,19 @@ async def query_system(req: QueryRequest):
     profile_token=selected_profile.set((req.research_mode,req.compare_documents))
     try:
         plan, top_docs, analysis = await prepare_query(req, history)
-        analysis["experience"]=experience_metadata(req)
+        analysis["experience"]=experience_metadata(req,feedback_preferences)
         answer = plan.direct_answer()
         if answer is None:
             generator = await run_in_threadpool(get_generator)
             if plan.route == "general":
-                answer = await generator.generate_async(req.query, [], history, mode="general")
+                answer = await generator.generate_async(req.query, [], history, mode="general", response_style=req.response_style)
             elif settings.GROUNDING_ENABLED and "grounding" in analysis and req.research_mode!="fast":
                 answer=await verified_answer(generator,req,plan,top_docs,history,analysis)
             elif settings.RAG_REFLECTION_ENABLED and analysis.get("architecture",{}).get("reflection_requested"):
-                answer,reflection=await generator.generate_reflective(req.query,top_docs,history)
+                answer,reflection=await generator.generate_reflective(req.query,top_docs,history,response_style=req.response_style)
                 analysis["architecture"]["reflection"]=reflection
             else:
-                answer = await generator.generate_async(req.query, top_docs, history)
+                answer = await generator.generate_async(req.query, top_docs, history,response_style=req.response_style)
 
         answer=redact(answer)
         analysis["response_time_ms"] = max(0, round((time.perf_counter() - request_started_at) * 1000))
@@ -993,9 +1105,25 @@ async def query_system(req: QueryRequest):
 
 @router.post("/query/stream")
 async def query_system_stream(req: QueryRequest):
+    return await _query_system_stream_response(req)
+
+
+@router.post("/query/stream/attachments")
+async def query_system_stream_attachments(options:str=Form(...),files:List[UploadFile]=File(...)):
+    try:payload=json.loads(options)
+    except (TypeError,ValueError) as exc:raise HTTPException(422,"Invalid attachment query options.") from exc
+    if not isinstance(payload,dict):raise HTTPException(422,"Invalid attachment query options.")
+    try:req=QueryRequest.model_validate(payload)
+    except ValidationError as exc:raise HTTPException(422,"Invalid query options.") from exc
+    req.progress=True
+    return await _query_system_stream_response(req,files)
+
+
+async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
     """Streams the RAG pipeline response using Server-Sent Events (SSE)."""
     logger.info("Stream query received")
     request_started_at = time.perf_counter()
+    feedback_preferences=apply_feedback_preferences(req)
     enforce_query_security(req)
     
     session_title=None
@@ -1011,7 +1139,7 @@ async def query_system_stream(req: QueryRequest):
     history = await conversation_context(req,session_id)
     
     prepared=None
-    if not req.progress:
+    if not req.progress and uploaded_files is None:
         token=selected_model.set(req.generation_model)
         profile=selected_profile.set((req.research_mode,req.compare_documents))
         try:
@@ -1027,37 +1155,50 @@ async def query_system_stream(req: QueryRequest):
     async def event_generator():
         model_token=selected_model.set(req.generation_model)
         profile_token=selected_profile.set((req.research_mode,req.compare_documents))
+        processed_attachments=None
         try:
+            if uploaded_files is not None:
+                yield "data: "+json.dumps({"type":"progress","stage":"attachments","message":"Reading attached files","session_id":session_id,"session_title":session_title})+"\n\n"
+                processed_attachments=await process_chat_attachments(uploaded_files)
             if req.progress:
-                yield "data: "+json.dumps({"type":"progress","stage":"retrieval","message":"Searching your documents" if req.research_mode=="fast" else "Planning query and retrieving evidence","session_id":session_id,"session_title":session_title})+"\n\n"
-                plan,top_docs,analysis=await prepare_query(req,history)
+                retrieval_message=("Finding relevant content in your files" if processed_attachments is not None else "Searching your documents") if req.research_mode=="fast" else ("Finding relevant file content" if processed_attachments is not None else "Planning query and retrieving evidence")
+                yield "data: "+json.dumps({"type":"progress","stage":"retrieval","message":retrieval_message,"session_id":session_id,"session_title":session_title})+"\n\n"
+                plan,top_docs,analysis=await prepare_query(req,history,processed_attachments)
                 yield "data: "+json.dumps({"type":"progress","stage":"generation","message":"Writing your answer" if req.research_mode=="fast" else "Evidence ready; generating and checking the answer","sources":len(top_docs)})+"\n\n"
             else:plan,top_docs,analysis=prepared
-            analysis["experience"]=experience_metadata(req)
+            analysis["experience"]=experience_metadata(req,feedback_preferences)
+            if processed_attachments is not None:
+                analysis["experience"]["attachments"]=[{"name":item["name"],"media_type":item["media_type"],"warnings":item["warnings"]} for item in processed_attachments]
             sources=[DocumentChunk(**doc) for doc in top_docs]
             sources_dict=list(top_docs)
             direct = plan.direct_answer()
+            if (processed_attachments and full_attachment_extraction(req.query)
+                    and all(item["media_type"]=="image" for item in processed_attachments)):
+                # Keep image text extraction deterministic: do not let a model
+                # add descriptions or interpretations to an OCR-only request.
+                direct = full_attachment_answer(req.query,processed_attachments)
             if direct is None and settings.GROUNDING_ENABLED and "grounding" in analysis and req.research_mode!="fast":
                 generator=await run_in_threadpool(get_generator)
                 direct=await verified_answer(generator,req,plan,top_docs,history,analysis)
             elif direct is None and settings.RAG_REFLECTION_ENABLED and analysis.get("architecture",{}).get("reflection_requested"):
                 generator=await run_in_threadpool(get_generator)
-                direct,reflection=await generator.generate_reflective(req.query,top_docs,history)
+                direct,reflection=await generator.generate_reflective(req.query,top_docs,history,response_style=req.response_style)
                 analysis["architecture"]["reflection"]=reflection
             direct=redact(direct) if direct is not None else None
             analysis.update(redact_value(analysis))
-            record_knowledge_gap(req,analysis,top_docs)
+            if not analysis.get("attachment_extraction"):record_knowledge_gap(req,analysis,top_docs)
             yield f"data: {json.dumps({'type': 'metadata', 'session_id': session_id, 'session_title':session_title, 'sources': [s.model_dump() for s in sources], 'query_analysis': analysis})}\n\n"
 
             if direct is not None:
                 full_answer = direct
-                yield f"data: {json.dumps({'type': 'token', 'content': direct})}\n\n"
+                for offset in range(0,len(direct),4000):
+                    yield f"data: {json.dumps({'type': 'token', 'content': direct[offset:offset+4000]})}\n\n"
             else:
                 full_answer = ""
                 generator = await run_in_threadpool(get_generator)
                 redactor=StreamingRedactor() if settings.SECURITY_PII_MASKING else None
-                tokens = (generator.generate_stream(req.query, [], history, mode="general", voice_mode=req.voice_mode)
-                          if plan.route == "general" else generator.generate_stream(req.query, top_docs, history, voice_mode=req.voice_mode))
+                tokens = (generator.generate_stream(req.query, [], history, mode="general", voice_mode=req.voice_mode,response_style=req.response_style)
+                          if plan.route == "general" else generator.generate_stream(req.query, top_docs, history, voice_mode=req.voice_mode,response_style=req.response_style))
                 async for chunk in tokens:
                     safe_chunk=redactor.feed(chunk) if redactor else chunk
                     if safe_chunk:
@@ -1070,11 +1211,14 @@ async def query_system_stream(req: QueryRequest):
                         yield f"data: {json.dumps({'type':'token','content':safe_chunk})}\n\n"
 
             analysis["response_time_ms"] = max(0, round((time.perf_counter() - request_started_at) * 1000))
-            observe_answer(req.query,full_answer,sources_dict,analysis)
-            user_message_id,message_id=await run_in_threadpool(get_chat_history().add_turn, session_id, req.query, full_answer, sources_dict, analysis,req.memory_mode)
+            if not analysis.get("attachment_extraction"):observe_answer(req.query,full_answer,sources_dict,analysis)
+            memory_mode="off" if processed_attachments is not None else req.memory_mode
+            user_message_id,message_id=await run_in_threadpool(get_chat_history().add_turn, session_id, req.query, full_answer, sources_dict, analysis,memory_mode)
             yield f"data: {json.dumps({'type':'saved','message_id':message_id,'user_message_id':user_message_id,'evaluation':analysis.get('evaluation'),'response_time_ms':analysis['response_time_ms']})}\n\n"
             
             yield "data: [DONE]\n\n"
+        except MediaError as e:
+            yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
         except Exception as e:
             status, detail = generation_failure(e)
             logger.error("Stream generation failed: %s (HTTP %s)", type(e).__name__, status)
@@ -1140,7 +1284,8 @@ def get_session_messages(session_id: str):
             role=m["role"],
             content=m["content"],
             sources=sources,
-            created_at=str(m["created_at"]),query_analysis=m.get("query_analysis")
+            created_at=str(m["created_at"]),query_analysis=m.get("query_analysis"),
+            helpful=m.get("helpful"),feedback_reason=m.get("feedback_reason")
         ))
     return formatted
 
@@ -1162,7 +1307,9 @@ def rename_session(session_id: str, req: RenameSessionRequest):
 
 @router.get("/experience/options")
 def experience_options():
-    return {"models":configured_models(),"default_model":settings.GENERATION_MODEL,"modes":["fast","balanced","deep"]}
+    return {"models":configured_models(),"default_model":settings.GENERATION_MODEL,
+            "modes":["auto","fast","balanced","deep"],
+            "response_styles":["auto","balanced","concise","detailed","bullets","simple"]}
 
 class BranchRequest(BaseModel):
     message_id:int=Field(gt=0)
@@ -1175,11 +1322,12 @@ def branch_chat(session_id:str,req:BranchRequest):
 
 class ResponseFeedbackRequest(BaseModel):
     helpful:bool
+    reason:Literal["incorrect","wrong_sources","off_topic","missing_details","too_verbose","hard_to_understand","other"]|None=None
 
 @router.put("/experience/feedback/{message_id}")
 def response_feedback(message_id:int,req:ResponseFeedbackRequest):
-    if not get_chat_history().set_response_feedback(message_id,req.helpful):raise HTTPException(404,"Saved assistant message not found")
-    return {"helpful":req.helpful}
+    if not get_chat_history().set_response_feedback(message_id,req.helpful,req.reason):raise HTTPException(404,"Saved assistant message not found")
+    return {"helpful":req.helpful,"reason":None if req.helpful else req.reason}
 
 @router.get("/experience/preview/{document_id}")
 def document_preview(document_id:str,offset:int=0,focus:str|None=None):

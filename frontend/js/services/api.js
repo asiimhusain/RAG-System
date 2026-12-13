@@ -48,7 +48,7 @@ class ApiService {
     static async deleteKnowledgeSource(id){return this.request('/knowledge/sources/'+encodeURIComponent(id),{method:'DELETE'});}
     static async knowledgeWrite(endpoint,method,data){return this.request(endpoint,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});}
 
-    static async query(text, sessionId = null, topK = null, topN = null, filters = null, architecture = null, memoryMode = null, externalTools = false) {
+    static async query(text, sessionId = null, topK = null, topN = null, filters = null, architecture = null, memoryMode = null) {
         const body = { query: text };
         if (sessionId) body.session_id = sessionId;
         if (topK !== null) body.top_k = topK;
@@ -56,7 +56,6 @@ class ApiService {
         if (filters && Object.keys(filters).length) body.filters = filters;
         if (architecture && architecture !== "auto") body.architecture = architecture;
         if (memoryMode && memoryMode !== "auto") body.memory_mode = memoryMode;
-        if (externalTools === true) body.external_tools = true;
         return this.request('/query', {
             signal: AbortSignal.timeout(240000),
             method: 'POST',
@@ -67,7 +66,7 @@ class ApiService {
         });
     }
 
-    static async queryStream(text, sessionId = null, topK = null, topN = null, onMetadata, onToken, onDone, onError, signal = AbortSignal.timeout(240000), filters = null, architecture = null, memoryMode = null, onSaved = null, externalTools = false, experience = null, onProgress = null, voiceMode = false) {
+    static async queryStream(text, sessionId = null, topK = null, topN = null, onMetadata, onToken, onDone, onError, signal = AbortSignal.timeout(240000), filters = null, architecture = null, memoryMode = null, onSaved = null, experience = null, onProgress = null, voiceMode = false, attachments = []) {
         const body = {query: text};
         if (sessionId) body.session_id = sessionId;
         if (topK !== null) body.top_k = topK;
@@ -75,7 +74,6 @@ class ApiService {
         if (filters && Object.keys(filters).length) body.filters = filters;
         if (architecture && architecture !== "auto") body.architecture = architecture;
         if (memoryMode && memoryMode !== "auto") body.memory_mode = memoryMode;
-        if (externalTools === true) body.external_tools = true;
         if (experience) Object.assign(body, experience);
         if (voiceMode) body.voice_mode = true;
         // Start the SSE response before retrieval begins so the UI gets prompt
@@ -83,8 +81,16 @@ class ApiService {
         body.progress = true;
         let reader;
         try {
-            const response = await fetch(`${API_BASE}/query/stream`, {
-                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal
+            let requestBody=JSON.stringify(body),headers={'Content-Type':'application/json'};
+            if(attachments?.length){
+                requestBody=new FormData();
+                requestBody.append('options',JSON.stringify(body));
+                attachments.forEach(file=>requestBody.append('files',file,file.name));
+                headers={};
+            }
+            const endpoint=attachments?.length?'/query/stream/attachments':'/query/stream';
+            const response = await fetch(`${API_BASE}${endpoint}`, {
+                method: 'POST', headers, body: requestBody, signal
             });
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
@@ -127,7 +133,7 @@ class ApiService {
     static async experienceOptions(){return this.request('/experience/options');}
     static async previewDocument(id,offset=0,focus=null){return this.request('/experience/preview/'+encodeURIComponent(id)+'?offset='+offset+(focus?'&focus='+encodeURIComponent(focus):''));}
     static async branchSession(sessionId,messageId){return this.knowledgeWrite('/sessions/'+encodeURIComponent(sessionId)+'/branch','POST',{message_id:messageId});}
-    static async responseFeedback(messageId,helpful){return this.knowledgeWrite('/experience/feedback/'+encodeURIComponent(messageId),'PUT',{helpful});}
+    static async responseFeedback(messageId,helpful,reason=null){return this.knowledgeWrite('/experience/feedback/'+encodeURIComponent(messageId),'PUT',{helpful,reason});}
     static async downloadAnswer(messageId,format){
         const response=await fetch(API_BASE+'/experience/export/'+encodeURIComponent(messageId)+'/'+encodeURIComponent(format),{signal:AbortSignal.timeout(60000)});
         if(!response.ok)throw new Error('Export failed ('+response.status+')');
@@ -135,17 +141,8 @@ class ApiService {
         const link=document.createElement('a');link.href=url;link.download='rag-answer-'+messageId+'.'+format;
         document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
     }
-    static async getAgentTools() { return this.request('/agent/tools'); }
     static async labelGrounding(messageId,correct) { return this.request("/grounding/feedback/"+encodeURIComponent(messageId),{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({correct})}); }
     static async getGroundingCalibration() { return this.request("/grounding/calibration"); }
-    static async getMemorySettings() { return this.request('/memory/settings'); }
-    static async saveMemorySettings(enabled,crossSession) {
-        return this.request('/memory/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,cross_session:crossSession})});
-    }
-    static async listMemory(offset=0,limit=50) { return this.request('/memory?offset='+encodeURIComponent(offset)+'&limit='+encodeURIComponent(limit)); }
-    static async savePreference(text) { return this.request('/memory/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})}); }
-    static async forgetMemoryItem(id) { return this.request('/memory/items/'+encodeURIComponent(id),{method:'DELETE'}); }
-    static async clearMemory(sessionId=null) { return this.request('/memory'+(sessionId?'?session_id='+encodeURIComponent(sessionId):''),{method:'DELETE'}); }
 
     static async getSessions() {
         return this.request('/sessions');

@@ -24,7 +24,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=response-duration-1" rel="stylesheet">
+    <link href="/static/css/style.css?v=asim-smooth-cursor-1" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
@@ -92,6 +92,7 @@
                 <div id="input-container" class="w-full max-w-[832px] px-4 pb-8 relative mx-auto">
 
                     <div class="rag-composer" id="rag-composer">
+                        <div id="chat-attachments" class="chat-attachments" aria-live="polite" hidden></div>
                         <div class="composer-toolbar">
                             <div class="composer-tools">
                                 <button id="composer-menu-toggle" type="button"
@@ -100,10 +101,10 @@
                                     title="Open chat tools"><i data-lucide="plus" class="w-5 h-5"></i><span
                                         id="composer-active-indicator" hidden></span></button>
                                 <div id="composer-menu" class="composer-menu" hidden>
-                                    <button id="document-picker-btn" type="button" aria-haspopup="dialog"
-                                        aria-label="Select indexed documents"><i data-lucide="files"
-                                            class="w-4 h-4"></i><span>Select documents</span><span
-                                            id="document-selection-label" class="composer-menu-meta">All</span></button>
+                                    <button id="attach-file-btn" type="button" aria-label="Attach files">
+                                        <i data-lucide="paperclip" class="w-4 h-4" aria-hidden="true"></i>
+                                        <span>Attach files</span>
+                                    </button>
                                     <button id="open-research-settings" type="button" aria-haspopup="dialog"
                                         aria-controls="retrieval-filters"><i data-lucide="sliders-horizontal"
                                             class="w-4 h-4"></i><span>Research options</span><span
@@ -111,7 +112,10 @@
                                 </div>
                             </div>
 
-                            <textarea id="chat-input" aria-label="Message" rows="1" placeholder="Ask a question"
+                            <input id="chat-file-input" type="file" multiple hidden
+                                accept=".jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.pdf,.xlsx,.csv,.txt,.docx">
+
+                            <textarea id="chat-input" aria-label="Message" rows="1" placeholder="Ask me anything..."
                                 class="composer-textarea"></textarea>
 
                             <!-- Voice and message actions -->
@@ -193,8 +197,8 @@
                     </article>
                     <article class="resource-card is-amber">
                         <span class="resource-icon"><i data-lucide="files"></i></span>
-                        <h3>Multiple-Document Analysis</h3>
-                        <p>Focus a question on selected files, or compare two documents side by side with evidence excerpts.</p>
+                        <h3>Ask About Your Files</h3>
+                        <p>Attach an image, PDF, Excel, TXT or Word file and ask a question about its contents.</p>
                     </article>
                     <article class="resource-card is-green">
                         <span class="resource-icon"><i data-lucide="library"></i></span>
@@ -220,14 +224,14 @@
                             <p>Select an available retrieval architecture, model, and research mode.</p>
                         </article>
                         <article class="resource-card is-green">
-                            <span class="resource-icon"><i data-lucide="list-checks"></i></span>
-                            <h3>Focused Search &amp; Comparison</h3>
-                            <p>Select up to five files for focused questions, or compare exactly two selected documents.</p>
+                            <span class="resource-icon"><i data-lucide="file-text"></i></span>
+                            <h3>File Text Extraction</h3>
+                            <p>Ask to extract text and get the readable content organized by file, page or sheet.</p>
                         </article>
                         <article class="resource-card is-amber">
-                            <span class="resource-icon"><i data-lucide="list-filter"></i></span>
-                            <h3>Metadata Filters</h3>
-                            <p>Narrow search by file, folder, version, date, page, or category.</p>
+                            <span class="resource-icon"><i data-lucide="shield-check"></i></span>
+                            <h3>Private File Attachments</h3>
+                            <p>Attached files are processed for your question and are not added to the knowledge base.</p>
                         </article>
                         <article class="resource-card is-coral">
                             <span class="resource-icon"><i data-lucide="mic"></i></span>
@@ -241,8 +245,8 @@
                         </article>
                         <article class="resource-card is-amber">
                             <span class="resource-icon"><i data-lucide="bot"></i></span>
-                            <h3>Agentic RAG &amp; Tools</h3>
-                            <p>Run supported multi-step tasks with permission-gated external tools.</p>
+                            <h3>Agentic RAG</h3>
+                            <p>Run multi-step searches across indexed documents using local RAG tools.</p>
                         </article>
                         <article class="resource-card is-cyan">
                             <span class="resource-icon"><i data-lucide="upload"></i></span>
@@ -280,8 +284,7 @@
         <div class="rag-dialog-heading">
             <div>
                 <h2 id="settings-title">Research settings</h2>
-                <p class="settings-caption">Fine-tune retrieval, context and permissions. Changes apply to the next
-                    message.</p>
+                <p class="settings-caption">Choose answer depth, style, model, memory and tools for the next message.</p>
             </div><button id="close-research-settings" type="button" aria-label="Close research settings"><i
                     data-lucide="x" class="w-5 h-5"></i></button>
         </div>
@@ -290,9 +293,19 @@
         <div class="settings-grid">
             <label class="min-w-0">Research mode<select id="research-mode"
                     class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
-                    <option value="fast" selected>Fast</option>
+                    <option value="auto" selected>Automatic (uses feedback)</option>
+                    <option value="fast">Fast</option>
                     <option value="balanced">Balanced</option>
                     <option value="deep">Deep Research</option>
+                </select></label>
+            <label class="min-w-0">Answer style<select id="response-style"
+                    class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
+                    <option value="auto" selected>Automatic (uses feedback)</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="concise">Concise</option>
+                    <option value="detailed">Detailed</option>
+                    <option value="bullets">Bullet points</option>
+                    <option value="simple">Simple language</option>
                 </select></label>
             <label class="min-w-0">Generation model<select id="generation-model"
                     class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
@@ -320,120 +333,14 @@
                     <option value="sql_rag">SQL RAG</option>
                     <option value="temporal_rag">Temporal RAG</option>
                 </select></label>
-            <label class="min-w-0">Media<select id="filter-media-type"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1">
-                    <option value="">Any</option>
-                    <option value="text">Text</option>
-                    <option value="pdf">Pdf</option>
-                    <option value="spreadsheet">Spreadsheet</option>
-                    <option value="presentation">Presentation</option>
-                    <option value="audio">Audio</option>
-                    <option value="video">Video</option>
-                    <option value="website">Website</option>
-                    <option value="code">Code</option>
-                    <option value="repository">Repository</option>
-                </select></label>
-            <label class="min-w-0">Knowledge base<select id="filter-knowledge-base"
-                    class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
-                    <option value="">All bases</option>
-                </select></label>
-            <label class="min-w-0">Knowledge folder<select id="filter-knowledge-folder"
-                    class="block w-full bg-[var(--bg-main)] border rounded-md px-2 py-1 mt-1">
-                    <option value="">All folders</option>
-                </select></label>
-            <label class="min-w-0">Filename<input id="filter-source-file" maxlength="255" placeholder="e.g. policy.pdf"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
-            <label class="min-w-0">Category<input id="filter-category" maxlength="100" placeholder="e.g. policy"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
-            <label class="min-w-0">Version (requires filename)<input id="filter-version" type="number" min="1" step="1"
-                    placeholder="Latest"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
-            <label class="min-w-0">Worksheet<input id="filter-sheet" maxlength="255" placeholder="Any"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
-            <label class="min-w-0">PDF page<input id="filter-page" type="number" min="1" step="1" placeholder="Any"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
-            <label class="min-w-0">Document date from<input id="filter-date-from" type="date"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
-            <label class="min-w-0">Document date to<input id="filter-date-to" type="date"
-                    class="block w-full min-w-0 bg-transparent border rounded-md px-2 py-1 mt-1"></label>
-        </div>
-        <div class="settings-permissions"><label class="flex items-start gap-2 text-xs mb-2"><input id="external-tools"
-                    type="checkbox" class="mt-0.5"><span>Allow external tools for the next query. Explicit web searches
-                    send your search text to Jina. Website and API tools perform read-only public
-                    requests.</span></label>
-            <button id="agent-tools-btn" type="button" class="settings-secondary-action">Agent tools</button>
-            <button id="manage-memory-btn" type="button" class="settings-secondary-action">Manage memory</button>
         </div>
         <div class="settings-footer"><button id="done-research-settings" type="button">Done</button></div>
     </dialog>
 
-    <dialog id="document-picker" class="rag-dialog" aria-labelledby="document-picker-title">
-        <div class="rag-dialog-heading">
-            <h2 id="document-picker-title">Select indexed documents</h2><button type="button"
-                id="close-document-picker">Close</button>
-        </div>
-        <p>Choose up to five managed document versions. Compare exactly two side by side. Selected documents use scoped
-            hybrid retrieval without memory or external tools.</p>
-        <label class="document-picker-search">Search <input id="document-picker-search" type="search"
-                placeholder="Filename or knowledge base"></label>
-        <div id="document-picker-list" class="rag-picker-list"></div>
-        <label><input type="checkbox" id="compare-documents"> Side-by-side comparison (two documents)</label>
-        <div class="rag-dialog-heading"><button type="button" id="clear-document-picker">Clear selection</button><button
-                type="button" id="apply-document-picker">Apply selection</button></div>
-    </dialog>
-    <dialog id="evidence-preview" class="rag-dialog">
-        <div class="rag-dialog-heading">
-            <h2 id="evidence-preview-title">Source preview</h2><button type="button"
-                id="close-evidence-preview">Close</button>
-        </div>
-        <div id="evidence-preview-content"></div>
-        <button id="preview-next" type="button" hidden>Show more indexed passages</button>
-    </dialog>
-    <dialog id="agent-tools-dialog"
-        class="rounded-2xl border bg-[var(--bg-main)] text-[var(--text-main)] w-[min(95vw,640px)] max-h-[85vh] p-5 overflow-y-auto">
-        <div class="flex items-center justify-between gap-3 mb-3">
-            <h2 class="text-xl font-semibold">Agent tools</h2><button id="close-agent-tools" type="button"
-                class="border rounded-lg px-3 py-1.5">Close</button>
-        </div>
-        <p class="text-sm mb-3">Select Agentic RAG under Advanced settings for multi-step tool execution. External tools
-            need explicit permission and a matching request.</p>
-        <div id="agent-tools-list" class="space-y-2 text-sm" aria-live="polite"></div>
-    </dialog>
-    <dialog id="memory-dialog"
-        class="rounded-2xl border bg-[var(--bg-main)] text-[var(--text-main)] w-[min(95vw,640px)] max-h-[85vh] p-5 overflow-y-auto">
-        <div class="flex items-center justify-between gap-3 mb-3">
-            <h2 class="text-xl font-semibold">Conversation memory</h2>
-            <button id="close-memory-btn" type="button" class="border rounded-lg px-3 py-1.5">Close</button>
-        </div>
-        <p class="text-sm mb-3">Manage saved episodes and preferences. Forgetting memory does not delete the chat
-            transcript, but prevents it from being recalled again.</p>
-        <div class="space-y-2 border rounded-xl p-3 mb-4">
-            <label class="flex items-center gap-2"><input type="checkbox" id="memory-enabled"> Enable memory</label>
-            <label class="flex items-center gap-2"><input type="checkbox" id="memory-cross-session"> Recall episodes
-                from other chats automatically</label>
-            <p id="memory-provider-info" class="text-xs opacity-80"></p>
-            <button id="save-memory-settings" type="button" class="border rounded-lg px-3 py-1.5">Save settings</button>
-        </div>
-        <form id="memory-preference-form" class="flex flex-wrap gap-2 mb-4">
-            <input type="text" id="memory-preference-text" maxlength="500" required
-                placeholder="e.g. Prefer concise answers" aria-label="New saved preference"
-                class="flex-1 min-w-0 bg-transparent border rounded-lg px-3 py-2">
-            <button type="submit" class="border rounded-lg px-3 py-2">Save preference</button>
-        </form>
-        <div class="flex flex-wrap gap-2 mb-3">
-            <button id="forget-chat-memory" type="button" class="border rounded-lg px-3 py-1.5 text-sm">Forget this
-                chat</button>
-            <button id="clear-memory-all" type="button"
-                class="border rounded-lg px-3 py-1.5 text-sm text-red-500">Forget all memory</button>
-            <button id="refresh-memory" type="button" class="border rounded-lg px-3 py-1.5 text-sm">Refresh</button>
-        </div>
-        <div id="memory-items" class="space-y-2" aria-live="polite"></div>
-        <button id="load-more-memory" type="button" class="border rounded-lg px-3 py-1.5 mt-3">Load more</button>
-    </dialog>
-
     <script type="module" src="/static/js/components/architecture.js?v=rag-system-map-1"></script>
     <script type="module" src="/static/js/components/features.js?v=rag-features-1"></script>
-    <script type="module" src="/static/js/components/chat.js?v=response-duration-1"></script>
+    <script type="module" src="/static/js/components/chat.js?v=chat-attachments-2"></script>
+    <script src="/static/js/app_cursor.js?v=asim-smooth-cursor-1" defer></script>
 </body>
 
 

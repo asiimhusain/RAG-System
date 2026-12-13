@@ -67,7 +67,7 @@ def prepare_evidence(query,documents,now=None):
         date_value=parse_doc_date(m.get("document_date"))
         freshness="not_requested"
         if time_sensitive(query):
-            freshness=("live_retrieval_date_unknown" if m.get("evidence_type") in {"web_search_result","web_page","public_api_result"} and m.get("retrieved_at") else "unknown_date") if date_value is None else "older_than_threshold" if (now-date_value).days>settings.GROUNDING_STALE_DAYS else "future_date" if date_value>now else "dated"
+            freshness=("live_retrieval_date_unknown" if m.get("evidence_type")=="web_page" and m.get("retrieved_at") else "unknown_date") if date_value is None else "older_than_threshold" if (now-date_value).days>settings.GROUNDING_STALE_DAYS else "future_date" if date_value>now else "dated"
         m.update(citation_id=f"S{len(sources)+1}",evidence_quality=reliability,
                  lexical_relevance=round(coverage,3),freshness=freshness)
         sources.append({**doc,"metadata":m})
@@ -351,13 +351,13 @@ def append_warnings(answer,conflicts,retrieval):
     return answer
 
 
-async def ground_answer(generator,query,sources,history,retrieval):
+async def ground_answer(generator,query,sources,history,retrieval,response_style="balanced"):
     conflicts=local_conflicts(query,sources)
     if sources and time_sensitive(query) and all(s["metadata"].get("freshness") in {"unknown_date","older_than_threshold","future_date"} for s in sources):
         report={"status":"insufficient_evidence","claims":[],"confidence":"low","confidence_method":"ordinal evidence rubric; not statistically calibrated",
                 "missing_information":["Recent, dated evidence"],"conflicts":conflicts,"retrieval":retrieval,"review_status":"freshness_gate"}
         return append_warnings("I cannot establish a current answer from these dated or undated sources. Please provide more recent evidence.",conflicts,retrieval),report
-    try:draft=await generator.generate_async(query,sources,history)
+    try:draft=await generator.generate_async(query,sources,history,response_style=response_style)
     except Exception:draft=""
     report={"status":"insufficient_evidence","claims":[],"invalid_citations":[],"missing_information":[],"unverified_claims":0}
     best=None
@@ -379,7 +379,7 @@ async def ground_answer(generator,query,sources,history,retrieval):
                 draft+="\n\nSome requested details were not established by the available evidence."
             break
         if attempt<settings.GROUNDING_MAX_REVISIONS:
-            try:draft=await generator.grounding_revision(query,sources,history,draft,checked)
+            try:draft=await generator.grounding_revision(query,sources,history,draft,checked,response_style=response_style)
             except Exception:break
     if report["status"]!="verified":
         recovered=await recover_supported_answer(generator,query,sources,best[1]) if best else None

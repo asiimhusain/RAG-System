@@ -1,10 +1,13 @@
-import ApiService from '../services/api.js?v=response-duration-1';
+import ApiService from '../services/api.js?v=chat-attachments-1';
 import { Toast, ThemeManager } from './utils.js';
 import VoiceAssistant from './voice_assistant.js?v=response-duration-1';
-import {ExperienceUI} from './experience.js';
+import {ExperienceUI} from './experience.js?v=chat-attachments-1';
 
 // Use a distinct Sarvam persona from the Simran voice used by Voice Assistant.
 const READ_ALOUD_SPEAKER = 'ishita_enhi_companion';
+const CHAT_ATTACHMENT_EXTENSIONS = new Set(['.jpg','.jpeg','.png','.webp','.bmp','.tif','.tiff','.pdf','.xlsx','.csv','.txt','.docx']);
+const CHAT_ATTACHMENT_MAX_FILES = 5;
+const CHAT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
 
 export class ChatUI {
     constructor() {
@@ -24,6 +27,7 @@ export class ChatUI {
 
         // Session states
         this.currentSessionId = null;
+        this.attachments = [];
 
         this.init();
     }
@@ -50,131 +54,80 @@ export class ChatUI {
 
 
         this.initSpeechRecognition();
+        this.bindAttachments();
         this.initVoiceControls();
-        this.initMemoryControls();
-        this.initAgentControls();
-        this.initKnowledgeFilters();
         this.experience=new ExperienceUI(this);
         this._initVoiceAssistant();
         this.updateSendButtonState();
 
     }
 
-    async initKnowledgeFilters(){
-        const base=document.getElementById('filter-knowledge-base'),folder=document.getElementById('filter-knowledge-folder');
-        if(!base||!folder)return;
-        try {
-            const result=await ApiService.getKnowledgeBases();
-            const bases=result.bases||[];
-            const populate=()=>{
-                folder.replaceChildren();
-                const add=(value,label)=>{const o=document.createElement('option');o.value=value;o.textContent=label;folder.appendChild(o);};
-                add('','All folders');
-                const current=bases.find(b=>b.id===base.value);
-                if(current){add('__root__','Root only');for(const f of current.folders||[])add(f,f);}
-            };
-            for(const b of bases){const o=document.createElement('option');o.value=b.id;o.textContent=b.name;base.appendChild(o);}
-            base.addEventListener('change',populate);populate();
-        }catch(error){console.warn('Knowledge filters unavailable',error);}
-    }
-
-    initAgentControls() {
-        const dialog=document.getElementById('agent-tools-dialog');
-        if(!dialog)return;
-        document.getElementById('close-agent-tools')?.addEventListener('click',()=>dialog.close());
-        document.getElementById('agent-tools-btn')?.addEventListener('click',async()=>{
-            dialog.showModal();
-            const list=document.getElementById('agent-tools-list');
-            list.textContent='Loading tools...';
-            try {
-                const state=await ApiService.getAgentTools();
-                list.replaceChildren();
-                const add=(text)=>{const p=document.createElement('p');p.textContent=text;list.appendChild(p);};
-                add(state.enabled?'Agent enabled; up to '+state.max_steps+' tool steps.':'Agent disabled by server configuration.');
-                for(const tool of state.tools||[])add(tool.name+' ('+tool.role+'): '+tool.description);
-                const ext=state.external||{};
-                add('Web search: '+(ext.web_search?'configured':'unavailable')+' — try "Search web for ...".');
-                add('Website reader: '+(ext.website_hosts_configured?'allowlist configured':'requires host allowlist')+' — provide an HTTPS URL.');
-                add('Public JSON APIs: '+(ext.public_api_names?.join(', ')||'none configured')+' — try "Call API name".');
-            } catch(error){list.textContent=error.message;}
+    bindAttachments(){
+        const input=document.getElementById('chat-file-input');
+        const composer=document.getElementById('rag-composer');
+        input?.addEventListener('change',()=>{
+            this.addAttachments(Array.from(input.files||[]));
+            input.value='';
+        });
+        composer?.addEventListener('dragover',event=>{
+            if(!Array.from(event.dataTransfer?.types||[]).includes('Files'))return;
+            event.preventDefault();composer.classList.add('is-file-dragover');
+        });
+        composer?.addEventListener('dragleave',event=>{
+            if(!composer.contains(event.relatedTarget))composer.classList.remove('is-file-dragover');
+        });
+        composer?.addEventListener('drop',event=>{
+            if(!Array.from(event.dataTransfer?.types||[]).includes('Files'))return;
+            event.preventDefault();composer.classList.remove('is-file-dragover');
+            this.addAttachments(Array.from(event.dataTransfer.files||[]));
+        });
+        this.input?.addEventListener('paste',event=>{
+            const files=Array.from(event.clipboardData?.files||[]);
+            if(files.length)this.addAttachments(files);
         });
     }
 
-    takeExternalPermission() {
-        const control=document.getElementById('external-tools');
-        const allowed=control?.checked===true;
-        if(control)control.checked=false;
-        this.experience?.refreshSettingsIndicator();
-        return allowed;
+    openAttachmentPicker(){
+        if(this.isGenerating)return;
+        document.getElementById('chat-file-input')?.click();
     }
 
-    initMemoryControls() {
-        const dialog=document.getElementById('memory-dialog');
-        if (!dialog) return;
-        const $=id=>document.getElementById(id);
-        $('manage-memory-btn')?.addEventListener('click',async()=>{
-            dialog.showModal();
-            try { const state=await ApiService.getMemorySettings();
-                $('memory-enabled').checked=state.enabled;
-                $('memory-cross-session').checked=state.cross_session;
-                $('memory-provider-info').textContent=state.remote_embeddings?'Dense memory embeddings enabled by server configuration.':'Local concept-based memory retrieval. No extra memory embedding provider calls.';
-                if (!state.available) $('memory-provider-info').textContent='Enhanced memory is disabled in server configuration.';
-                await this.loadMemoryItems(true);
-            } catch(error){Toast.show(error.message,'error');}
-        });
-        $('close-memory-btn')?.addEventListener('click',()=>dialog.close());
-        $('save-memory-settings')?.addEventListener('click',async()=>{
-            try {await ApiService.saveMemorySettings($('memory-enabled').checked,$('memory-cross-session').checked);Toast.show('Memory settings saved','success');}
-            catch(error){Toast.show(error.message,'error');}
-        });
-        $('memory-preference-form')?.addEventListener('submit',async event=>{
-            event.preventDefault();
-            try {await ApiService.savePreference($('memory-preference-text').value.trim());$('memory-preference-text').value='';await this.loadMemoryItems(true);Toast.show('Preference saved','success');}
-            catch(error){Toast.show(error.message,'error');}
-        });
-        $('refresh-memory')?.addEventListener('click',()=>this.loadMemoryItems(true));
-        $('load-more-memory')?.addEventListener('click',()=>this.loadMemoryItems(false));
-        $('forget-chat-memory')?.addEventListener('click',async()=>{
-            if (!this.currentSessionId){Toast.show('Open a chat first','info');return;}
-            if (!window.confirm('Forget saved memory for this chat? The chat transcript will remain.'))return;
-            try {await ApiService.clearMemory(this.currentSessionId);await this.loadMemoryItems(true);Toast.show('Chat memory forgotten','success');}
-            catch(error){Toast.show(error.message,'error');}
-        });
-        $('clear-memory-all')?.addEventListener('click',async()=>{
-            if (!window.confirm('Forget all saved memory and preferences? Your chat transcripts will remain.'))return;
-            try {await ApiService.clearMemory();await this.loadMemoryItems(true);Toast.show('Memory cleared','success');}
-            catch(error){Toast.show(error.message,'error');}
-        });
+    addAttachments(files){
+        const skipped=[];
+        for(const file of files){
+            const extension='.'+(file.name.split('.').pop()||'').toLowerCase();
+            const duplicate=this.attachments.some(existing=>existing.name===file.name&&existing.size===file.size&&existing.lastModified===file.lastModified);
+            if(!CHAT_ATTACHMENT_EXTENSIONS.has(extension)){skipped.push(file.name+' (unsupported type)');continue;}
+            if(duplicate)continue;
+            if(this.attachments.length>=CHAT_ATTACHMENT_MAX_FILES){skipped.push(file.name+' (up to 5 files)');continue;}
+            const total=this.attachments.reduce((sum,item)=>sum+item.size,0);
+            if(!file.size||total+file.size>CHAT_ATTACHMENT_MAX_BYTES){skipped.push(file.name+' (total limit is 20 MB)');continue;}
+            this.attachments.push(file);
+        }
+        if(skipped.length)Toast.show('Could not attach: '+skipped.join(', '),'error');
+        this.renderAttachments();
     }
 
-    async loadMemoryItems(reset=true) {
-        const list=document.getElementById('memory-items');
-        const more=document.getElementById('load-more-memory');
-        if (!list || this.loadingMemory) return;
-        this.loadingMemory=true;
-        if (reset){this.memoryOffset=0;list.replaceChildren();}
-        try {
-            const result=await ApiService.listMemory(this.memoryOffset||0,50);
-            const items=result.items||[];
-            for (const item of items) {
-                const card=document.createElement('div');card.className='border rounded-xl p-3 break-words';
-                const label=document.createElement('p');label.className='text-xs opacity-75';label.textContent=item.kind==='preference'?'Saved preference':'Conversation episode';
-                const content=document.createElement('p');content.className='text-sm mt-1';content.textContent=item.text;
-                const details=document.createElement('p');details.className='text-xs opacity-75 mt-1';details.textContent=item.response?'Earlier reply (unverified): '+item.response:'';
-                const timestamp=document.createElement('p');timestamp.className='text-xs opacity-75';timestamp.textContent=item.created_at||'';
-                const button=document.createElement('button');button.type='button';button.className='border rounded-lg text-xs px-2 py-1 mt-2';button.textContent='Forget';
-                button.addEventListener('click',async()=>{
-                    if (!window.confirm('Forget this item and prevent it from being recalled?'))return;
-                    try {await ApiService.forgetMemoryItem(item.id);await this.loadMemoryItems(true);}
-                    catch(error){Toast.show(error.message,'error');}
-                });
-                card.append(label,content,details,timestamp,button);list.appendChild(card);
-            }
-            this.memoryOffset=(this.memoryOffset||0)+items.length;
-            if (!this.memoryOffset)list.textContent='No saved memory.';
-            if (more)more.hidden=items.length<50;
-        } catch(error){Toast.show(error.message,'error');}
-        finally {this.loadingMemory=false;}
+    renderAttachments(){
+        const container=document.getElementById('chat-attachments');
+        if(!container)return;
+        container.replaceChildren();
+        container.hidden=this.attachments.length===0;
+        this.attachments.forEach((file,index)=>{
+            const chip=document.createElement('div');chip.className='chat-attachment-chip';
+            const icon=document.createElement('i');icon.setAttribute('data-lucide',file.type?.startsWith('image/')?'image':'file-text');icon.setAttribute('aria-hidden','true');
+            const label=document.createElement('span');label.textContent=file.name;label.title=file.name;
+            const remove=document.createElement('button');remove.type='button';remove.className='chat-attachment-remove';remove.setAttribute('aria-label',`Remove ${file.name}`);remove.title=`Remove ${file.name}`;
+            const removeIcon=document.createElement('i');removeIcon.setAttribute('data-lucide','x');removeIcon.setAttribute('aria-hidden','true');remove.appendChild(removeIcon);
+            remove.addEventListener('click',()=>{this.attachments.splice(index,1);this.renderAttachments();});
+            chip.append(icon,label,remove);container.appendChild(chip);
+        });
+        globalThis.lucide?.createIcons();
+    }
+
+    clearAttachments(){
+        this.attachments=[];
+        this.renderAttachments();
     }
 
     initSpeechRecognition() {
@@ -350,7 +303,6 @@ export class ChatUI {
             getFilters: () => this.getRetrievalFilters(),
             getArchitecture: () => document.getElementById("rag-architecture")?.value || "auto",
             getMemoryMode: () => document.getElementById("memory-mode")?.value || "auto",
-            getExternalTools: () => this.takeExternalPermission(),
             getExperience: () => this.experience?.options(),
             onStateChange: (active) => {
                 const workspace = document.getElementById('chat-workspace');
@@ -372,7 +324,7 @@ export class ChatUI {
                     workspace.classList.remove('state-initial');
                     workspace.classList.add('state-active');
                 }
-                this.appendMessage(role, content, sources, true, analysis);
+                this.appendMessage(role, content, sources, true, analysis, messageId);
             }
         });
     }
@@ -383,16 +335,7 @@ export class ChatUI {
     }
 
     getRetrievalFilters() {
-        const filters = {};
-        for (const [key, id] of Object.entries({source_file:'filter-source-file', category:'filter-category',media_type:'filter-media-type',sheet:'filter-sheet',
-            page:'filter-page', version:'filter-version', date_from:'filter-date-from', date_to:'filter-date-to'})) {
-            const value = document.getElementById(id)?.value?.trim();
-            if (value) filters[key] = ['page','version'].includes(key) ? Number(value) : value;
-        }
-        const base=document.getElementById('filter-knowledge-base')?.value;
-        const folder=document.getElementById('filter-knowledge-folder')?.value;
-        if(base){filters.knowledge_base_id=base;if(folder)filters.folder=folder==='__root__'?'':folder;}
-        return filters;
+        return {};
     }
 
     async handleSend() {
@@ -406,12 +349,6 @@ export class ChatUI {
         let filters = this.experience?.replay?.filters ?? this.getRetrievalFilters();
         const experience=this.experience?.options();
         const replay=this.experience?.replay;
-        if(experience?.document_ids.length && (filters.source_file || filters.version || filters.document_id)){
-            this.isGenerating=false;Toast.show('Clear filename/version filters before using selected documents.','info');this.updateSendButtonState();return;
-        }
-        if(experience?.document_ids.length && document.getElementById('external-tools')?.checked){
-            this.isGenerating=false;Toast.show('Selected-document queries cannot use external tools.','info');this.updateSendButtonState();return;
-        }
         if ((filters.page !== undefined && (!Number.isInteger(filters.page) || filters.page < 1)) ||
             (filters.version !== undefined && (!Number.isInteger(filters.version) || filters.version < 1 || !filters.source_file)) ||
             (filters.date_from && filters.date_to && filters.date_from > filters.date_to)) {
@@ -422,6 +359,12 @@ export class ChatUI {
         }
         // If Voice Assistant Mode is active, send typed query directly to Voice Assistant to process and speak
         if (this.voiceAssistant && this.voiceAssistant.active) {
+            if(this.attachments.length){
+                this.isGenerating=false;
+                Toast.show('End voice mode to ask a question about attached files.','info');
+                this.updateSendButtonState();
+                return;
+            }
             this.input.value = '';
             this.input.style.height = 'auto';
             this.resetDictationTranscript();
@@ -445,7 +388,9 @@ export class ChatUI {
         this.input.style.height = 'auto';
         this.resetDictationTranscript();
         this.updateSendButtonState();
-        this.appendMessage('user', text);
+        const pendingAttachments=[...this.attachments];
+        this.appendMessage('user', text, [], false, null, null, pendingAttachments);
+        this.clearAttachments();
         if(this.experience)this.experience.replay=null;
         this.generationController=new AbortController();
         const streamSignal=AbortSignal.any([this.generationController.signal,AbortSignal.timeout(240000)]);
@@ -522,6 +467,7 @@ export class ChatUI {
         };
 
         const responseStartedAt = performance.now();
+        let savedMessageId = null;
         try {
             await ApiService.queryStream(
                 queryText,
@@ -531,6 +477,9 @@ export class ChatUI {
                 (metadata) => {
                     sources = metadata.sources || [];
                     queryAnalysis = metadata.query_analysis || null;
+                    for(const attachment of queryAnalysis?.experience?.attachments||[]){
+                        for(const warning of attachment.warnings||[])Toast.show(`${attachment.name}: ${warning}`,'info');
+                    }
                     // onMetadata
                     if (!this.currentSessionId) {
                         this.currentSessionId = metadata.session_id;
@@ -549,9 +498,8 @@ export class ChatUI {
                         ? queryAnalysis.response_time_ms
                         : performance.now() - responseStartedAt;
                     queryAnalysis = {...(queryAnalysis || {}), response_time_ms: responseTimeMs};
-                    this.experience?.appendComparison(msgDiv,sources,queryAnalysis);
                     this.appendResponseDuration(msgDiv,responseTimeMs);
-                    this.appendMessageActions(msgDiv, accumulatedAnswer);
+                    this.appendMessageActions(msgDiv, accumulatedAnswer, savedMessageId);
                     this.experience?.setGeneratingControls(false);
                     this.isGenerating = false;
                     this.updateSendButtonState();
@@ -567,19 +515,21 @@ export class ChatUI {
                     errorText.textContent = stopped ? 'Generation stopped. A completed answer may already have been saved; reopen the chat to check.' : `Error generating response: ${error.message}`;
                     this.experience?.setGeneratingControls(false);
                     streamTextSpan.appendChild(errorText);
-                    if(!stopped)Toast.show('Failed to connect to RAG backend', 'error');
+                    if(!stopped)Toast.show(error.message||'Could not process the request.','error');
                     this.isGenerating = false;
                     this.updateSendButtonState();
                     this.sendBtn.innerHTML = '<i data-lucide="arrow-up" class="w-5 h-5"></i>';
                     lucide.createIcons();
                 },
-                streamSignal, filters, replay?.architecture || document.getElementById("rag-architecture")?.value || "auto", replay?.memoryMode || document.getElementById("memory-mode")?.value || "auto", (_messageId,_evaluation,_userMessageId,responseTimeMs)=>{
+                streamSignal, filters, replay?.architecture || document.getElementById("rag-architecture")?.value || "auto", replay?.memoryMode || document.getElementById("memory-mode")?.value || "auto", (messageId,_evaluation,_userMessageId,responseTimeMs)=>{
+                    savedMessageId=messageId;
                     if(Number.isFinite(responseTimeMs))queryAnalysis={...(queryAnalysis||{}),response_time_ms:responseTimeMs};
-                }, this.takeExternalPermission(),experience,event=>{
+                }, experience,event=>{
                     if(!this.currentSessionId&&event.session_id){
                         this.currentSessionId=event.session_id;
                     }
-                }
+                    if(event.message)streamTextSpan.textContent=event.message;
+                }, false, pendingAttachments
             );
         } catch (error) {
             if (renderTimer !== null) clearTimeout(renderTimer);
@@ -635,7 +585,7 @@ export class ChatUI {
         if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
     }
 
-    appendMessageActions(messageNode, text) {
+    appendMessageActions(messageNode, text, messageId = null) {
         if (!messageNode || messageNode.querySelector('.message-actions')) return;
         const answer = this.stripCitationMarkers(text).trim();
         if (!answer) return;
@@ -679,6 +629,73 @@ export class ChatUI {
 
         const copyButton = makeButton('copy', 'Copy answer', (event) => copyAnswer(event.currentTarget));
         makeButton('volume-2', 'Read aloud', (event) => this.toggleReadAloud(event.currentTarget, answer));
+        const feedbackButtons = [];
+        const feedbackReasonMenu = document.createElement('div');
+        feedbackReasonMenu.className = 'message-feedback-reasons';
+        feedbackReasonMenu.id = `feedback-reasons-${messageId || Date.now()}`;
+        feedbackReasonMenu.hidden = true;
+        feedbackReasonMenu.setAttribute('role', 'group');
+        feedbackReasonMenu.setAttribute('aria-label', 'What should improve?');
+        const feedbackReasonButtons = [];
+        const saveFeedback = async (helpful, reason, selectedButton) => {
+            if (!messageId) return;
+            [...feedbackButtons, ...feedbackReasonButtons].forEach(item => { item.disabled = true; });
+            try {
+                await ApiService.responseFeedback(messageId, helpful, reason);
+                feedbackButtons.forEach(item => {
+                    const isSelected = item === selectedButton;
+                    item.classList.toggle('is-selected', isSelected);
+                    item.setAttribute('aria-pressed', String(isSelected));
+                });
+                feedbackReasonMenu.hidden = true;
+                feedbackButtons[1]?.setAttribute('aria-expanded', 'false');
+                Toast.show(helpful ? 'Thanks for your feedback.' : 'Feedback saved. Automatic settings can use it to improve future answers in this chat.', 'success');
+            } catch (error) {
+                Toast.show(error.message || 'Could not save your feedback.', 'error');
+            } finally {
+                [...feedbackButtons, ...feedbackReasonButtons].forEach(item => { item.disabled = false; });
+            }
+        };
+        const addFeedbackButton = (icon, label, helpful) => {
+            const button = makeButton(icon, label, event => {
+                if (!messageId) return;
+                if (helpful) {
+                    saveFeedback(true, null, event.currentTarget);
+                    return;
+                }
+                const opening = feedbackReasonMenu.hidden;
+                feedbackReasonMenu.hidden = !opening;
+                event.currentTarget.setAttribute('aria-expanded', String(opening));
+                if (opening) feedbackReasonButtons[0]?.focus();
+            });
+            button.disabled = !messageId;
+            button.setAttribute('aria-pressed', 'false');
+            if (!messageId) button.title = 'Feedback is available after this answer is saved';
+            feedbackButtons.push(button);
+            return button;
+        };
+        addFeedbackButton('thumbs-up', 'Good response', true);
+        const downVoteButton = addFeedbackButton('thumbs-down', 'Not helpful', false);
+        downVoteButton.setAttribute('aria-haspopup', 'true');
+        downVoteButton.setAttribute('aria-controls', feedbackReasonMenu.id);
+        downVoteButton.setAttribute('aria-expanded', 'false');
+        [
+            ['incorrect', 'Factual error'],
+            ['wrong_sources', 'Wrong sources'],
+            ['off_topic', 'Off topic'],
+            ['missing_details', 'Missing details'],
+            ['too_verbose', 'Too long'],
+            ['hard_to_understand', 'Hard to understand'],
+            ['other', 'Other'],
+        ].forEach(([reason, label]) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'message-feedback-reason';
+            button.textContent = label;
+            button.addEventListener('click', () => saveFeedback(false, reason, downVoteButton));
+            feedbackReasonButtons.push(button);
+            feedbackReasonMenu.appendChild(button);
+        });
         makeButton('upload', 'Share answer', async () => {
             if (navigator.share) {
                 try {
@@ -692,6 +709,7 @@ export class ChatUI {
                 Toast.show('Sharing is unavailable here; answer copied instead.', 'info');
             }
         });
+        actions.appendChild(feedbackReasonMenu);
 
         const bubble = messageNode.querySelector('.message-bubble');
         if (bubble) bubble.appendChild(actions);
@@ -907,7 +925,7 @@ export class ChatUI {
         return html;
     }
 
-    appendMessage(role, text, sources = [], refresh = true, analysis = null) {
+    appendMessage(role, text, sources = [], refresh = true, analysis = null, messageId = null, attachments = []) {
         const msgDiv = document.createElement('div');
         msgDiv.className = `message-row ${role === 'user' ? 'user' : 'assistant'}`;
 
@@ -929,9 +947,18 @@ export class ChatUI {
         }
 
         if (role !== 'user') {
-            this.experience?.appendComparison(msgDiv,sources,analysis);
             this.appendResponseDuration(msgDiv,analysis?.response_time_ms);
-            this.appendMessageActions(msgDiv, text);
+            this.appendMessageActions(msgDiv, text, messageId);
+        } else if(attachments.length){
+            const bubble=msgDiv.querySelector('.message-bubble');
+            const files=document.createElement('div');files.className='message-attachment-list';
+            attachments.forEach(file=>{
+                const chip=document.createElement('span');chip.className='message-attachment-chip';
+                const icon=document.createElement('i');icon.setAttribute('data-lucide',file.type?.startsWith('image/')?'image':'file-text');icon.setAttribute('aria-hidden','true');
+                const name=document.createElement('span');name.textContent=file.name;
+                chip.append(icon,name);files.appendChild(chip);
+            });
+            bubble?.appendChild(files);
         }
         this.chatBox.appendChild(msgDiv);
         if (refresh) {

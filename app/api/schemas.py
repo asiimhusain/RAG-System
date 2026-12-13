@@ -46,8 +46,8 @@ Architecture = Literal["auto","hybrid","self_rag","corrective_rag","adaptive_rag
 class QueryRequest(BaseModel):
     architecture: Architecture = "auto"
     memory_mode: Literal["auto","session","global","off"] = "auto"
-    external_tools: bool = False
-    research_mode: Literal["fast","balanced","deep"] = "fast"
+    research_mode: Literal["auto","fast","balanced","deep"] = "auto"
+    response_style: Literal["auto","balanced","concise","detailed","bullets","simple"] = "auto"
     generation_model: Optional[str] = Field(default=None, max_length=150)
     document_ids: List[str] = Field(default_factory=list, max_length=5)
     compare_documents: bool = False
@@ -110,17 +110,9 @@ class ChatSession(BaseModel):
     title: str
     created_at: str
 
-class MemorySettingsRequest(BaseModel):
-    enabled: bool
-    cross_session: bool
-
-
-class MemoryPreferenceRequest(BaseModel):
-    text: str = Field(min_length=1,max_length=500)
-
-
 class ChatMessage(BaseModel):
     helpful: Optional[bool] = None
+    feedback_reason: Optional[str] = None
     query_analysis: Optional[Dict[str, Any]] = None
     id: int
     role: str

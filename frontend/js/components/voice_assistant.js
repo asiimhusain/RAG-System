@@ -5,13 +5,12 @@ import ApiService from '../services/api.js?v=response-duration-1';
  * live transcript, Web Speech API STT, and Edge TTS playback.
  */
 export default class VoiceAssistant {
-    constructor({ onSessionCreated, currentSessionId, onStateChange, onMessageAdded, getFilters, getArchitecture, getMemoryMode, getExternalTools, getExperience }) {
+    constructor({ onSessionCreated, currentSessionId, onStateChange, onMessageAdded, getFilters, getArchitecture, getMemoryMode, getExperience }) {
         this.onSessionCreated = onSessionCreated || (() => {});
         this.getCurrentSessionId = currentSessionId || (() => null);
         this.getFilters = getFilters || (() => null);
         this.getArchitecture = getArchitecture || (() => "auto");
         this.getMemoryMode = getMemoryMode || (() => "auto");
-        this.getExternalTools = getExternalTools || (() => false);
         this.getExperience = getExperience || (() => null);
         this.onStateChange = onStateChange || (() => {});
         this.onMessageAdded = onMessageAdded || (() => {});
@@ -677,7 +676,7 @@ export default class VoiceAssistant {
                 }, controller.signal, filters, this.getArchitecture(), this.getMemoryMode(), (messageId,_evaluation,_userMessageId,responseTimeMs)=>{
                     savedMessageId=messageId;
                     if(Number.isFinite(responseTimeMs))queryAnalysis={...(queryAnalysis||{}),response_time_ms:responseTimeMs};
-                }, this.getExternalTools(), this.getExperience(), null, true
+                }, this.getExperience(), null, true
             );
         } catch (err) {
             console.error('Voice query exception:', err);

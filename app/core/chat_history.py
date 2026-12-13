@@ -95,8 +95,19 @@ class ChatHistoryManager:
                     );
                     CREATE TABLE IF NOT EXISTS response_feedback (
                         message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-                        helpful INTEGER NOT NULL CHECK(helpful IN (0,1))
+                        helpful INTEGER NOT NULL CHECK(helpful IN (0,1)),
+                        reason TEXT,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     );
+                    CREATE TABLE IF NOT EXISTS admin_notifications (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        kind TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        read_at TIMESTAMP
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_admin_notifications_created ON admin_notifications(created_at DESC,id DESC);
                     CREATE TABLE IF NOT EXISTS grounding_feedback (
                         message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
                         band TEXT NOT NULL CHECK(band IN ('high','moderate','low')),
@@ -110,6 +121,10 @@ class ChatHistoryManager:
                         PRIMARY KEY(item_id,model)
                     );
                 """)
+                if "reason" not in {row[1] for row in conn.execute("PRAGMA table_info(response_feedback)")}:
+                    conn.execute("ALTER TABLE response_feedback ADD COLUMN reason TEXT")
+                if "updated_at" not in {row[1] for row in conn.execute("PRAGMA table_info(response_feedback)")}:
+                    conn.execute("ALTER TABLE response_feedback ADD COLUMN updated_at TIMESTAMP")
 
 
     def session_exists(self, session_id):
@@ -132,7 +147,7 @@ class ChatHistoryManager:
 
     def get_messages(self, session_id: str, limit: Optional[int] = None) -> List[dict]:
         with self._connection() as conn:
-            sql = "SELECT id, role, content, sources, created_at, query_analysis, (SELECT helpful FROM response_feedback WHERE message_id=messages.id) AS helpful FROM messages WHERE session_id = ?"
+            sql = "SELECT id, role, content, sources, created_at, query_analysis, (SELECT helpful FROM response_feedback WHERE message_id=messages.id) AS helpful, (SELECT reason FROM response_feedback WHERE message_id=messages.id) AS feedback_reason FROM messages WHERE session_id = ?"
             cursor = conn.execute(sql + (" ORDER BY id DESC LIMIT ?" if limit else " ORDER BY id ASC"), (session_id, limit) if limit else (session_id,))
             rows = cursor.fetchall()
             if limit:
@@ -181,11 +196,52 @@ class ChatHistoryManager:
             if last:conn.execute("INSERT INTO memory_cursor(session_id,last_id) VALUES(?,?)",(new_id,last))
             return {"session_id":new_id,"query":row["content"],"title":("Branch: "+title)[:120]}
 
-    def set_response_feedback(self, message_id, helpful):
+    def set_response_feedback(self, message_id, helpful, reason=None):
         with self._connection() as conn, conn:
             if not conn.execute("SELECT 1 FROM messages WHERE id=? AND role='assistant'",(message_id,)).fetchone():return False
-            conn.execute("INSERT INTO response_feedback(message_id,helpful) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET helpful=excluded.helpful",(message_id,int(helpful)))
+            if helpful:reason=None
+            conn.execute("INSERT INTO response_feedback(message_id,helpful,reason,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(message_id) DO UPDATE SET helpful=excluded.helpful,reason=excluded.reason,updated_at=CURRENT_TIMESTAMP",(message_id,int(helpful),reason))
             return True
+
+    def feedback_guidance(self, session_id):
+        """Map the latest explicit downvote reason to conservative, session-only query defaults."""
+        if not session_id:return {}
+        with self._connection() as conn:
+            row=conn.execute("""SELECT f.helpful,f.reason FROM response_feedback f
+                JOIN messages m ON m.id=f.message_id
+                WHERE m.session_id=? AND m.role='assistant' ORDER BY COALESCE(f.updated_at,m.created_at) DESC,m.id DESC LIMIT 1""",(session_id,)).fetchone()
+        if not row or row["helpful"] or not row["reason"]:return {}
+        adjustments={
+            "too_verbose":{"response_style":"concise"},
+            "missing_details":{"response_style":"detailed","research_mode":"balanced"},
+            "hard_to_understand":{"response_style":"simple"},
+            "incorrect":{"research_mode":"balanced"},
+            "wrong_sources":{"research_mode":"balanced"},
+            "off_topic":{"research_mode":"balanced"},
+        }
+        result=adjustments.get(row["reason"],{})
+        return {"reason":row["reason"],**result} if result else {}
+
+    def add_admin_notification(self, kind, title, message):
+        with self._connection() as conn, conn:
+            cursor=conn.execute("INSERT INTO admin_notifications(kind,title,message) VALUES(?,?,?)",(kind,title,message))
+            conn.execute("DELETE FROM admin_notifications WHERE id NOT IN (SELECT id FROM admin_notifications ORDER BY id DESC LIMIT 300)")
+            return cursor.lastrowid
+
+    def list_admin_notifications(self, limit=50):
+        limit=max(1,min(int(limit),100))
+        with self._connection() as conn:
+            rows=conn.execute("SELECT id,kind,title,message,created_at,read_at FROM admin_notifications ORDER BY id DESC LIMIT ?",(limit,)).fetchall()
+        return [{"id":row["id"],"kind":row["kind"],"title":row["title"],"message":row["message"],
+                 "created_at":str(row["created_at"]),"read":row["read_at"] is not None} for row in rows]
+
+    def mark_admin_notification_read(self, notification_id):
+        with self._connection() as conn, conn:
+            return conn.execute("UPDATE admin_notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND read_at IS NULL",(notification_id,)).rowcount>0
+
+    def mark_all_admin_notifications_read(self):
+        with self._connection() as conn, conn:
+            return conn.execute("UPDATE admin_notifications SET read_at=CURRENT_TIMESTAMP WHERE read_at IS NULL").rowcount
 
     def add_message(self, session_id: str, role: str, content: str, sources: Optional[List[dict]] = None) -> dict:
         sources_str = json.dumps(sources) if sources else None
@@ -233,11 +289,6 @@ class ChatHistoryManager:
             row=conn.execute("SELECT enabled,cross_session FROM memory_settings WHERE singleton=1").fetchone()
             return {"enabled":bool(row["enabled"]),"cross_session":bool(row["cross_session"]),
                     "remote_embeddings":settings.MEMORY_REMOTE_EMBEDDINGS}
-
-    def update_memory_settings(self,enabled,cross_session):
-        with self._connection() as conn,conn:
-            conn.execute("UPDATE memory_settings SET enabled=?,cross_session=? WHERE singleton=1",(int(enabled),int(cross_session)))
-        return self.memory_settings()
 
     @staticmethod
     def _refresh_summary(conn,session_id):
@@ -300,39 +351,6 @@ class ChatHistoryManager:
                 rows=conn.execute("SELECT * FROM memory_items WHERE (session_id=? AND kind='episode') OR kind='preference' ORDER BY id DESC LIMIT ?",(session_id,settings.MEMORY_MAX_ITEMS+100)).fetchall()
             summary=conn.execute("SELECT summary FROM memory_summaries WHERE session_id=?",(session_id,)).fetchone()
             return [dict(r) for r in reversed(recent)],[dict(r) for r in rows],json.loads(summary["summary"]) if summary else []
-
-    def list_memory(self,session_id=None,limit=200,offset=0):
-        with self._connection() as conn:
-            if session_id:
-                rows=conn.execute("SELECT * FROM memory_items WHERE session_id=? ORDER BY id DESC LIMIT ? OFFSET ?",(session_id,limit,offset)).fetchall()
-            else:rows=conn.execute("SELECT * FROM memory_items ORDER BY id DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
-            return [dict(r) for r in rows]
-
-    def delete_memory(self,item_id):
-        with self._connection() as conn,conn:
-            item=conn.execute("SELECT * FROM memory_items WHERE id=?",(item_id,)).fetchone()
-            if not item:return False
-            ids=[i for i in (item["source_message_id"],item["assistant_message_id"]) if i]
-            conn.executemany("INSERT OR IGNORE INTO memory_excluded(message_id) VALUES(?)",[(i,) for i in ids])
-            # Remove all derived copies from the same turn, including preferences.
-            if item["source_message_id"]:
-                conn.execute("DELETE FROM memory_items WHERE source_message_id=?",(item["source_message_id"],))
-            else:conn.execute("DELETE FROM memory_items WHERE id=?",(item_id,))
-            if item["session_id"]:self._refresh_summary(conn,item["session_id"])
-            return True
-
-    def clear_memory(self,session_id=None):
-        with self._connection() as conn,conn:
-            # Forgetting derived memory must also stop raw chat backfill from resurrecting it.
-            if session_id:
-                conn.execute("INSERT OR IGNORE INTO memory_excluded(message_id) SELECT id FROM messages WHERE session_id=?",(session_id,))
-                count=conn.execute("DELETE FROM memory_items WHERE session_id=?",(session_id,)).rowcount
-                conn.execute("DELETE FROM memory_summaries WHERE session_id=?",(session_id,))
-            else:
-                conn.execute("INSERT OR IGNORE INTO memory_excluded(message_id) SELECT id FROM messages")
-                count=conn.execute("DELETE FROM memory_items").rowcount
-                conn.execute("DELETE FROM memory_summaries")
-            return count
 
     def memory_vectors(self,ids,model):
         if not ids:return {}

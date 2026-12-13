@@ -6,11 +6,11 @@ import time
 import threading
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
-from app.api.routes import router, clear_knowledge_index, system_status, upload_document, upload_status, document_versions, delete_knowledge_document, ingest_website, get_sessions, delete_session, knowledge_sources, create_knowledge_source, update_knowledge_source, sync_knowledge_source, delete_knowledge_source
+from app.api.routes import router, clear_knowledge_index, system_status, upload_document, upload_status, document_versions, delete_knowledge_document, ingest_website, get_sessions, delete_session, knowledge_sources, create_knowledge_source, update_knowledge_source, sync_knowledge_source, delete_knowledge_source, get_chat_history
 from app.config import settings
 from app.utils.logger import get_logger
 from app.core.security import Identity, _current, limiter, audit
@@ -209,7 +209,7 @@ async def protect_admin_console(request: Request, call_next):
             if request.headers.get("sec-fetch-site")=="cross-site" or (origin and origin!=f"{request.url.scheme}://{request.url.netloc}"):
                 return reject(403,"Cross-origin request denied","csrf_denied")
         if settings.SECURITY_RATE_LIMIT and private_api:
-            category="query" if path in {"/api/v1/query","/api/v1/query/stream"} else "upload" if path in {"/api/v1/upload","/api/v1/ingest-website","/admin/api/upload","/admin/api/ingest-website"} else "api"
+            category="query" if path in {"/api/v1/query","/api/v1/query/stream","/api/v1/query/stream/attachments"} else "upload" if path in {"/api/v1/upload","/api/v1/ingest-website","/admin/api/upload","/admin/api/ingest-website"} else "api"
             limit={"query":settings.SECURITY_QUERY_PER_MINUTE,"upload":settings.SECURITY_UPLOAD_PER_MINUTE,"api":settings.SECURITY_API_PER_MINUTE}[category]
             key=(ip,actor.name,actor.role,category) if actor.role=="public" else (actor.name,actor.role,category)
             wait=limiter.check(key,limit,60)
@@ -218,7 +218,7 @@ async def protect_admin_console(request: Request, call_next):
         try:length=int(request.headers.get("content-length","-1"))
         except ValueError:length=-1
         if length<0:return reject(411,"Content-Length required","length_required")
-        limit=settings.MAX_UPLOAD_BYTES+65536 if path in {"/api/v1/upload","/admin/api/upload"} else 512*1024
+        limit=settings.MAX_UPLOAD_BYTES+65536 if path in {"/api/v1/upload","/admin/api/upload","/api/v1/query/stream/attachments"} else 512*1024
         if length>limit:return reject(413,"Request exceeds size limit","size_denied")
     token=_current.set(actor)
     try:
@@ -279,6 +279,20 @@ def admin_logout(request: Request):
     response=JSONResponse({"authenticated":False},headers={"Cache-Control":"no-store"})
     response.delete_cookie("rag_admin_session",path="/admin/")
     return response
+
+@app.get("/admin/api/notifications", include_in_schema=False)
+def admin_notifications(limit:int=50):
+    if not 1<=limit<=100:raise HTTPException(400,"Notification limit must be between 1 and 100")
+    return get_chat_history().list_admin_notifications(limit)
+
+@app.put("/admin/api/notifications/{notification_id}/read", include_in_schema=False)
+def mark_admin_notification_read(notification_id:int):
+    if not get_chat_history().mark_admin_notification_read(notification_id):raise HTTPException(404,"Unread notification not found")
+    return {"read":True}
+
+@app.put("/admin/api/notifications/read-all", include_in_schema=False)
+def mark_all_admin_notifications_read():
+    return {"updated":get_chat_history().mark_all_admin_notifications_read()}
 
 # All admin operations share the dedicated /admin/ authentication realm.
 app.add_api_route("/admin/api/status",system_status,methods=["GET"],include_in_schema=False)

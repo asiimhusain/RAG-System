@@ -1,27 +1,17 @@
-"""Phase 8: bounded, read-only agent with validated structured tool calls.
-
-Retrieved text is data, never authority to invoke external tools. External
-arguments are fixed by the original request and server configuration.
-"""
+"""Bounded agent for local RAG tools. Retrieved text is untrusted evidence."""
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import hashlib
 import json
 import re
 import time
-from urllib.parse import quote, urlsplit, parse_qsl
 
-import httpx
 from app.config import settings
-from app.core.evaluation import note_unpriced
-from app.core.security import tool_allowed, redact, filter_evidence, audit
-from app.core.provider_keys import generation_api_keys, embedding_api_keys, bearer_headers, retryable_provider_failure
-from app.core.memory import SENSITIVE
+from app.core.security import tool_allowed, filter_evidence, audit
+from app.core.provider_keys import generation_api_keys
 from app.core.query_processor import calculate, calculation_expression
-from app.core.multimodal import fetch_website, fetch_public_content, MediaError
 from app.core.sql_rag import SQLQuestionError, sql_intent, run_sql
 from app.core.grounding import concepts, numeric_tokens
 from app.utils.logger import get_logger
@@ -35,7 +25,6 @@ class Tool:
     role: str
     description: str
     argument: str
-    external: bool=False
 
 
 TOOLS={t.name:t for t in (
@@ -46,9 +35,6 @@ TOOLS={t.name:t for t in (
     Tool("list_documents","research","Discover matching indexed filenames, dates and versions.","query"),
     Tool("sql_aggregate","analysis","Compute sum, average, count, min or max for one indexed spreadsheet with optional filter and grouping. Natural language only.","query"),
     Tool("calculator","analysis","Evaluate a bounded numeric arithmetic expression, no code.","expression"),
-    Tool("web_search","research","Search public web using the original opted-in user query only.","query",True),
-    Tool("read_website","research","Read the explicit public HTTPS URL in the user request, on an allowlisted host.","url",True),
-    Tool("public_api","research","Read a named, server-configured public JSON endpoint, GET only.","name",True),
 )}
 
 
@@ -56,40 +42,12 @@ class ToolError(ValueError):
     pass
 
 
-def public_apis():
-    """Reject unsafe/malformed configuration rather than expanding a URL template."""
-    try: raw=json.loads(settings.AGENT_PUBLIC_APIS)
-    except (ValueError,TypeError):return {}
-    if not isinstance(raw,dict):return {}
-    result={}
-    for name,url in list(raw.items())[:20]:
-        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}",name) or not isinstance(url,str) or len(url)>1000:continue
-        try:
-            p=urlsplit(url)
-            if p.scheme!="https" or not p.hostname or p.username or p.password or p.port not in (None,443) or p.fragment or p.query or SENSITIVE.search(url):continue
-        except ValueError:continue
-        result[name.casefold()]=url
-    return result
-
-
-def external_request(query):
-    """Only explicit original user commands can authorize outbound arguments."""
-    web=re.match(r"^\s*(?:please\s+)?(?:search (?:the )?web(?: for)?|web search(?: for)?|search online(?: for)?|look up online|find online)\s*[: ]*([\s\S]+)",query,re.I)
-    if web:return ("web_search",web[1].strip())
-    api=re.match(r"^\s*(?:please\s+)?(?:call|read|fetch|query)\s+(?:the\s+)?(?:public\s+)?api\s+([a-zA-Z0-9_-]{1,40})\b",query,re.I)
-    if api:return ("public_api",api[1].casefold())
-    links=re.findall(r"https://[^\s<>\]\[\"']+",query)
-    if links and (query.strip().startswith("https://") or re.match(r"^\s*(?:please\s+)?(?:read|fetch|open|visit|summari[sz]e|analy[sz]e|extract|review|inspect|explain)\b",query,re.I)):
-        return ("read_website",links[0].rstrip(".,;!?"))
-    return None
-
-
-def tool_catalog(external=None):
+def tool_catalog():
     return [{"name":t.name,"role":t.role,"description":t.description,"argument":t.argument}
-            for t in TOOLS.values() if tool_allowed(t.name) and (not t.external or (external and t.name==external[0]))]
+            for t in TOOLS.values() if tool_allowed(t.name)]
 
 
-def valid_call(raw,external=None):
+def valid_call(raw):
     if not isinstance(raw,dict) or set(raw)-{"tool","arguments"}:return None
     name=raw.get("tool")
     if name=="finish" and raw.get("arguments",{})=={}:return ("finish","")
@@ -99,89 +57,12 @@ def valid_call(raw,external=None):
     value=args[tool.argument]
     if not isinstance(value,str) or not value.strip() or len(value)>1000:return None
     value=value.strip()
-    if tool.external and (not external or (name,value)!=external):return None
     return name,value
 
 
 def source(content,name,kind,**metadata):
     return {"content":content,"metadata":{"source_file":name,"evidence_type":kind,
             "retrieval_channels":[kind],"query_branches":["agent:"+kind],**metadata},"score":None}
-
-
-async def web_search(query):
-    keys=embedding_api_keys()
-    if not settings.AGENT_WEB_ENABLED or not keys:raise ToolError("Web search is unavailable. Enable AGENT_WEB_ENABLED and configure JINA_API_KEY.")
-    if SENSITIVE.search(query):raise ToolError("Secret-like search text cannot be sent to a public search provider.")
-    if len(query)>500:raise ToolError("Public search query exceeds 500 characters.")
-    headers={"Accept":"application/json"}
-    # Fixed provider destination, no redirect, no user-controlled host.
-    note_unpriced("web_search","jina")
-    async with httpx.AsyncClient(timeout=settings.AGENT_STEP_TIMEOUT,follow_redirects=False,trust_env=False) as client:
-        deadline=time.monotonic()+settings.AGENT_STEP_TIMEOUT
-        for index,api_key in enumerate(keys):
-            remaining=deadline-time.monotonic()
-            if remaining<=0:raise ToolError("Search provider time budget exhausted.")
-            try:
-                async with client.stream("GET","https://s.jina.ai/"+quote(query,safe=""),
-                                         headers={**headers,**bearer_headers(api_key)},timeout=remaining) as response:
-                    response.raise_for_status()
-                    data=bytearray()
-                    async for chunk in response.aiter_bytes():
-                        data.extend(chunk)
-                        if len(data)>2_000_000:raise ToolError("Search response exceeds size limit.")
-                break
-            except Exception as exc:
-                if index+1>=len(keys) or not retryable_provider_failure(exc):raise
-    payload=json.loads(data)
-    entries=payload.get("data",[]) if isinstance(payload,dict) else payload
-    if not isinstance(entries,list):raise ToolError("Search provider returned an unexpected format.")
-    output=[]
-    for item in entries[:5]:
-        if not isinstance(item,dict):continue
-        url=item.get("url");body=item.get("content") or item.get("description")
-        if not isinstance(url,str) or len(url)>1500 or not isinstance(body,str) or not body.strip():continue
-        try:
-            p=urlsplit(url)
-            if p.scheme not in {"http","https"} or not p.hostname or p.username or p.password:continue
-        except ValueError:continue
-        title=item.get("title")
-        meta={"source_url":url,"retrieved_at":datetime.now(timezone.utc).isoformat(),"media_type":"website","quality_status":"needs_review"}
-        # A retrieval timestamp is not a publication/effective date.
-        published=item.get("publishedTime")
-        if isinstance(published,str):
-            try:meta["document_date"]=int(datetime.fromisoformat(published.replace("Z","+00:00")).strftime("%Y%m%d"))
-            except ValueError:pass
-        output.append(source(body.strip()[:3000],str(title or p.hostname)[:160],"web_search_result",**meta))
-    return output
-
-
-async def read_website(url):
-    if len(url)>1500 or SENSITIVE.search(url):raise ToolError("URL is oversized or contains secret-like information.")
-    try:
-        p=urlsplit(url)
-        if any(re.search(r"(?i)(?:token|secret|password|passwd|credential|signature|authorization|api.?key|^key$|^sig$|^auth$)",k) for k,_ in parse_qsl(p.query,keep_blank_values=True,max_num_fields=100)):
-            raise ToolError("URLs containing credential-like parameters cannot be fetched.")
-    except ValueError as exc:
-        if isinstance(exc,ToolError):raise
-        raise ToolError("Invalid URL.") from exc
-    page=await asyncio.to_thread(fetch_website,url)
-    # Only actual extracted page text, not an invented summary. No reindexing.
-    text=str(page)
-    return [source(text[:6000],urlsplit(url).hostname or "Website","web_page",source_url=url,
-                  media_type="website",quality_status="needs_review",retrieved_at=datetime.now(timezone.utc).isoformat())]
-
-
-async def read_public_api(name):
-    endpoints=public_apis()
-    if name not in endpoints:raise ToolError("Unknown public API name. Configure AGENT_PUBLIC_APIS on the server.")
-    url=endpoints[name];host=urlsplit(url).hostname
-    note_unpriced("external_api")
-    raw=await asyncio.to_thread(fetch_public_content,url,{host},{"application/json"},100_000)
-    parsed=json.loads(raw)
-    text=json.dumps(parsed,ensure_ascii=False,separators=(",",":"))
-    if len(text)>10000:raise ToolError("JSON exceeds the evidence budget. Configure a smaller endpoint.")
-    return [source(text,name,"public_api_result",source_url=url,media_type="api",
-                  retrieved_at=datetime.now(timezone.utc).isoformat(),quality_status="needs_review")]
 
 
 def catalog_documents(records,question):
@@ -232,9 +113,6 @@ class Agent:
             mode={"graph_search":"graph_rag","summarize_documents":"raptor","temporal_search":"temporal_rag"}[name]
             docs,_,_=await self.retriever.retrieve_architected(value,top_k=k,top_n=n,filters=filters,architecture=mode)
             return docs
-        if name=="web_search":return await web_search(value)
-        if name=="read_website":return await read_website(value)
-        if name=="public_api":return await read_public_api(value)
         raise ToolError("Unknown tool.")
 
     def fallback(self,query,plan,docs,used):
@@ -248,28 +126,20 @@ class Agent:
             if (name,value.casefold()) not in used:return name,value
         return "finish",""
 
-    async def run(self,original,plan,filters=(),top_k=None,top_n=None,external_allowed=False):
+    async def run(self,original,plan,filters=(),top_k=None,top_n=None):
         query=plan.standalone_query
         trace={"status":"running","steps":[],"subtasks":getattr(plan,"subquestions",[])[:8],"max_steps":settings.AGENT_MAX_STEPS,
-               "stop_reason":None,"external_requested":bool(external_request(original)),
-               "external_allowed":False,"planner":"local","tool_count":0}
-        external=external_request(original)
-        if external:
-            if not tool_allowed(external[0]) or redact(original)!=original:
-                audit("external_tool_denied","/api/v1/query",403)
-                trace.update(status="blocked",stop_reason="tool or sensitive data policy")
-                return [],trace,"The requested tool is blocked by the server permission or sensitive data policy."
-            if not external_allowed or filters:
-                trace.update(status="blocked",stop_reason="external access requires opt-in and no document filters")
-                return [],trace,"External tools require explicit permission. Enable Allow external tools and remove document filters if you intend to use public sources."
-            if SENSITIVE.search(original):
-                trace.update(status="blocked",stop_reason="secret-like external request")
-                return [],trace,"I won't send secret-like content to an external tool."
-            trace["external_allowed"]=True
+               "stop_reason":None,"planner":"local","tool_count":0}
         # Required explicit tasks run before any model-selected actions.
         expression=calculation_expression(original)
-        first=external or (("calculator",expression) if expression else ("sql_aggregate",original) if sql_intent(original) and re.match(r"^\s*(?:sum|total|average|mean|avg|minimum|maximum|min|max|count|how many)\b",original,re.I) and not re.search(r"\b(?:and then|compare|versus|vs|followed by)\b",original,re.I) else
-            ("list_documents",original) if re.search(r"\b(?:list|show|which|what)\b.{0,40}\b(?:indexed|uploaded)\s+(?:documents|files)\b",original,re.I) else None)
+        if expression:
+            first=("calculator",expression)
+        elif sql_intent(original) and re.match(r"^\s*(?:sum|total|average|mean|avg|minimum|maximum|min|max|count|how many)\b",original,re.I) and not re.search(r"\b(?:and then|compare|versus|vs|followed by)\b",original,re.I):
+            first=("sql_aggregate",original)
+        elif re.search(r"\b(?:list|show|which|what)\b.{0,40}\b(?:indexed|uploaded)\s+(?:documents|files)\b",original,re.I):
+            first=("list_documents",original)
+        else:
+            first=None
         deadline=time.monotonic()+settings.AGENT_TOTAL_TIMEOUT
         used=set();docs=[];keys=set();batches=[];direct=None
         if self.retriever is None:
@@ -284,9 +154,9 @@ class Agent:
             if action is None and settings.AGENT_MODEL_PLANNER and generation_api_keys():
                 try:
                     # No reasoning transcript: only public structured action and actual observations.
-                    raw=await asyncio.wait_for(self.generator.agent_action(query,tool_catalog(external),docs,trace["steps"]),
+                    raw=await asyncio.wait_for(self.generator.agent_action(query,tool_catalog(),docs,trace["steps"]),
                                                min(remaining,settings.AGENT_PLAN_TIMEOUT))
-                    action=valid_call(raw,external)
+                    action=valid_call(raw)
                     if action and (action[0],action[1].casefold()) not in used:
                         method="model";trace["planner"]="model_with_local_fallback"
                     else:action=None
@@ -307,8 +177,7 @@ class Agent:
             if key in used:trace["stop_reason"]="duplicate_action";break
             used.add(key)
             row={"step":i+1,"tool":name,"role":TOOLS[name].role,"selection":method,"status":"running","sources_added":0}
-            # Do not persist the text of outbound queries or raw API URLs in tool logs.
-            if not TOOLS[name].external:row["argument"]=value[:250]
+            row["argument"]=value[:250]
             trace["steps"].append(row)
             remaining=deadline-time.monotonic()
             if remaining<=0:row["status"]="timeout";trace["stop_reason"]="time_budget";break
@@ -344,31 +213,25 @@ class Agent:
                     added.append(doc);docs.append(doc)
                 if added:batches.append(added)
                 row.update(status="ok" if added else "no_new_evidence",sources_added=len(added))
-                if i==0 and first and name in {"calculator","sql_aggregate","list_documents","public_api","read_website","web_search"}:
+                if i==0 and first and name in {"calculator","sql_aggregate","list_documents"}:
                     if name in {"calculator","sql_aggregate"} and len(added)==1:
                         direct=added[0]["content"];trace["stop_reason"]="deterministic_result";break
                     if name=="list_documents" and added:
                         direct=added[0]["content"];trace["stop_reason"]="catalog_result";break
-                    if TOOLS[name].external and not added:
-                        direct="The requested external tool returned no usable evidence.";trace["stop_reason"]="empty_external_result";break
                 if row["status"]=="no_new_evidence" and len(trace["steps"])>=2 and trace["steps"][-2]["status"]=="no_new_evidence":
                     trace["stop_reason"]="no_progress";break
             except asyncio.TimeoutError:
                 row["status"]="timeout"
                 if i==0 and first:direct="The requested tool timed out. Please retry.";trace["stop_reason"]="required_tool_failed";break
-            except (ToolError,MediaError,SQLQuestionError,ArithmeticError,ValueError,SyntaxError) as exc:
+            except (ToolError,SQLQuestionError,ArithmeticError,ValueError,SyntaxError) as exc:
                 row["status"]="failed"
                 # Only safe, authored tool errors are exposed (not provider payloads).
                 if i==0 and first:
-                    direct=str(exc) if isinstance(exc,(ToolError,MediaError,SQLQuestionError)) else "The requested tool could not evaluate this input."
+                    direct=str(exc) if isinstance(exc,(ToolError,SQLQuestionError)) else "The requested tool could not evaluate this input."
                     trace["stop_reason"]="required_tool_failed";break
             except Exception as exc:
                 row["status"]="unavailable";logger.warning("Agent tool %s failed (%s)",name,type(exc).__name__)
                 if i==0 and first:direct="The requested tool is unavailable. Please try again later.";trace["stop_reason"]="required_tool_failed";break
-            # For a single explicit external fetch, use the returned evidence only;
-            # never fall through to unrelated indexed data or issue another outbound query.
-            if i==0 and first and TOOLS[name].external:
-                trace["stop_reason"]="external_result";break
         trace["tool_count"]=len(trace["steps"])
         trace["stop_reason"]=trace["stop_reason"] or "step_budget"
         # Reserve one actual source from each productive tool, then fill in rank order.
@@ -391,5 +254,5 @@ class Agent:
             selected=valid
         trace["sources_collected"]=len(docs);trace["sources_selected"]=len(selected)
         trace["status"]="completed" if selected else "no_evidence"
-        if not selected and direct is None:direct="No supported evidence was found by the available tools. Try a more specific query."
+        if not selected and direct is None:direct="No supported evidence was found in the indexed documents. Try a more specific query."
         return selected,trace,direct

@@ -23,7 +23,7 @@
     <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=admin-password-toggle-1" rel="stylesheet">
+    <link href="/static/css/style.css?v=asim-smooth-cursor-1" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
@@ -154,6 +154,29 @@
                         <span class="adm-dot"></span>
                         <span id="admin-health-text">Connecting...</span>
                     </span>
+                    <div class="adm-notification-wrap">
+                        <button id="admin-notifications-toggle" type="button" class="adm-icon-btn adm-notification-toggle"
+                            aria-label="Open notifications" aria-controls="admin-notifications-panel" aria-expanded="false"
+                            title="Notifications">
+                            <i data-lucide="bell" class="w-4 h-4" aria-hidden="true"></i>
+                            <span id="admin-notification-count" class="adm-notification-count" hidden>0</span>
+                        </button>
+                        <section id="admin-notifications-panel" class="adm-notification-panel" aria-label="Notifications" hidden>
+                            <header class="adm-notification-header">
+                                <div>
+                                    <h2>Notifications</h2>
+                                    <p>Indexing updates and system status</p>
+                                </div>
+                                <button id="admin-notifications-mark-all" type="button" class="adm-notification-mark-all">Mark all read</button>
+                            </header>
+                            <div id="admin-notification-health" class="adm-notification-health" role="status">
+                                <span class="adm-dot"></span><span>Checking system status...</span>
+                            </div>
+                            <div id="admin-notifications-list" class="adm-notification-list" aria-live="polite">
+                                <p class="adm-empty-note">Loading notifications...</p>
+                            </div>
+                        </section>
+                    </div>
                     <button id="admin-refresh" type="button" class="adm-btn adm-btn-secondary">
                         <i data-lucide="refresh-cw" class="w-4 h-4"></i>
                         <span>Refresh</span>
@@ -490,7 +513,8 @@
         </div>
     </dialog>
 
-    <script type="module" src="/static/js/components/admin.js?v=admin-password-toggle-1"></script>
+    <script type="module" src="/static/js/components/admin.js?v=admin-notifications-panel-1"></script>
+    <script src="/static/js/app_cursor.js?v=asim-smooth-cursor-1" defer></script>
 </body>
 
 </html>

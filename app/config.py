@@ -106,17 +106,13 @@ class Settings(BaseSettings):
     GROUNDING_CALIBRATION_MIN_SAMPLES: int = Field(default=20, ge=5, le=1000)
     GROUNDING_STALE_DAYS: int = Field(default=365, ge=30, le=3650)
 
-    # Phase 8: bounded read-only tool agent, external access is opt-in per request.
+    # Phase 8: bounded read-only tool agent for indexed local knowledge.
     AGENT_ENABLED: bool = True
     AGENT_MODEL_PLANNER: bool = True
     AGENT_MAX_STEPS: int = Field(default=5, ge=1, le=8)
     AGENT_STEP_TIMEOUT: float = Field(default=18.0, gt=0, le=45)
     AGENT_PLAN_TIMEOUT: float = Field(default=8.0, gt=0, le=30)
     AGENT_TOTAL_TIMEOUT: float = Field(default=65.0, gt=0, le=150)
-    AGENT_WEB_ENABLED: bool = True
-    # Exact administrator-configured public HTTPS JSON endpoints, no credentials.
-    AGENT_PUBLIC_APIS: str = "{}"
-
     # Phase 9: persistent knowledge catalog and opt-in scheduled source sync.
     KNOWLEDGE_FRESHNESS_DAYS: int = Field(default=365, ge=1, le=3650)
     KNOWLEDGE_GRAPH_RECORDS: int = Field(default=150, ge=10, le=500)
