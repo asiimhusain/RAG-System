@@ -27,11 +27,7 @@
     </script>
     <style>
         html.smooth-cursor-active,
-        html.smooth-cursor-active *,
-        body.smooth-cursor-active,
-        body.smooth-cursor-active * { cursor: none !important; }
-        body.smooth-cursor-active .cursor-dot,
-        body.smooth-cursor-active .cursor-outline { display: none !important; }
+        html.smooth-cursor-active * { cursor: none !important; }
         #smooth-cursor {
             position: fixed; inset: auto; left: 0; top: 0; width: 19px; height: 21px;
             margin: 0; padding: 0; border: 0; overflow: visible; background: transparent;
@@ -54,14 +50,14 @@
     <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=asim-smooth-cursor-7" rel="stylesheet">
+    <link href="/static/css/style.css?v=asim-smooth-cursor-9" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
     </script>
 </head>
 
-<body class="smooth-cursor-active antialiased min-h-screen bg-[var(--bg-main)] selection:bg-primary selection:text-white">
+<body class="antialiased min-h-screen bg-[var(--bg-main)] selection:bg-primary selection:text-white">
     <div class="adm-app">
         <div id="docs-sidebar-backdrop" class="adm-backdrop" hidden></div>
 

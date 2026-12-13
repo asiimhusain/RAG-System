@@ -10,7 +10,8 @@ param(
 
     [string] $ImageRepository = "rag-system",
     [string] $Tag = (Get-Date -Format "yyyyMMdd-HHmmss"),
-    [string] $ContainerName
+    [string] $ContainerName,
+    [switch] $EnableLocalEmbeddings
 )
 
 $ErrorActionPreference = "Stop"
@@ -117,7 +118,12 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $image = "${loginServer}/${ImageRepository}:${Tag}"
 
 Write-Host "Building $image"
-Invoke-CheckedCommand -Program "docker" -Arguments @("build", "--platform", "linux/amd64", "--tag", $image, $repoRoot) -Action "Docker build"
+$dockerBuildArguments = @("build", "--platform", "linux/amd64")
+if ($EnableLocalEmbeddings) {
+    $dockerBuildArguments += @("--build-arg", "INSTALL_LOCAL_EMBEDDINGS=true")
+}
+$dockerBuildArguments += @("--tag", $image, $repoRoot)
+Invoke-CheckedCommand -Program "docker" -Arguments $dockerBuildArguments -Action "Docker build"
 Invoke-CheckedCommand -Program "az" -Arguments @("acr", "login", "--name", $AcrName) -Action "ACR login"
 Invoke-CheckedCommand -Program "docker" -Arguments @("push", $image) -Action "Image push"
 Invoke-CheckedCommand -Program "az" -Arguments @(

@@ -86,6 +86,15 @@ body {
     margin: 0 1px;
 }
 
+.assistant-progress {
+    display: flex;
+    align-items: center;
+    min-height: 1.5rem;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
 .typing-indicator span:nth-child(2) {
     animation-delay: 0.2s;
 }
@@ -3782,7 +3791,7 @@ summary:focus-visible {
 #empty-state,
 .rag-composer,
 .chat-landing-footer {
-    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-family: 'Inter', sans-serif;
 }
 
 .chat-shell #input-container {
@@ -5079,16 +5088,9 @@ summary:focus-visible {
     stroke-linejoin: round;
 }
 
-body.smooth-cursor-active,
-body.smooth-cursor-active *,
 html.smooth-cursor-active,
 html.smooth-cursor-active * {
     cursor: none !important;
-}
-
-body.smooth-cursor-active .cursor-dot,
-body.smooth-cursor-active .cursor-outline {
-    display: none !important;
 }
 
 html:not(.dark) .smooth-cursor {

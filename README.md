@@ -63,6 +63,8 @@ If you plan to use local Sentence Transformers embeddings, install the optional 
 python -m pip install -r requirements-local-embeddings.txt
 ```
 
+For a Docker image with local embedding support, build it with `--build-arg INSTALL_LOCAL_EMBEDDINGS=true`. The Azure deploy script accepts `-EnableLocalEmbeddings` to pass the same build option; leave it off for the smaller default image.
+
 Add the required provider credentials to `.env`. By default, generation uses the OpenRouter-compatible endpoint configured in `OPENAI_BASE_URL`, and embeddings use Jina. Local ChromaDB is selected by default with `CHROMA_MODE=local`.
 
 Start the app:

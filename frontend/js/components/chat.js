@@ -407,13 +407,18 @@ export class ChatUI {
         msgDiv.className = 'message-row assistant';
         msgDiv.innerHTML = `
             <div class="message-bubble prose dark:prose-invert">
-                <div class="stream-text answer-content"><div class="typing-indicator flex gap-1"><span></span><span></span><span></span></div></div>
+                <div class="stream-text answer-content">
+                    <div class="assistant-progress" role="status" aria-live="polite">
+                        <span class="assistant-progress-label">Thinking</span>
+                    </div>
+                </div>
             </div>
         `;
         this.chatBox.appendChild(msgDiv);
         this.scrollToBottom();
 
         const streamTextSpan = msgDiv.querySelector('.stream-text');
+        const progressLabel = msgDiv.querySelector('.assistant-progress-label');
 
         let accumulatedAnswer = '';
         let sources = [];
@@ -528,7 +533,10 @@ export class ChatUI {
                     if(!this.currentSessionId&&event.session_id){
                         this.currentSessionId=event.session_id;
                     }
-                    if(event.message)streamTextSpan.textContent=event.message;
+                    if(progressLabel){
+                        const status=event.stage==='generation'?'Working':'Thinking';
+                        if(progressLabel.textContent!==status)progressLabel.textContent=status;
+                    }
                 }, false, pendingAttachments
             );
         } catch (error) {

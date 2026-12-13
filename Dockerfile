@@ -12,8 +12,13 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt ./requirements.txt
-RUN python -m pip install --no-cache-dir -r requirements.txt
+ARG INSTALL_LOCAL_EMBEDDINGS=false
+COPY requirements.txt requirements-local-embeddings.txt ./
+RUN if [ "$INSTALL_LOCAL_EMBEDDINGS" = "true" ]; then \
+        python -m pip install --no-cache-dir -r requirements-local-embeddings.txt; \
+    else \
+        python -m pip install --no-cache-dir -r requirements.txt; \
+    fi
 
 RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin app \
     && mkdir -p /app/data \

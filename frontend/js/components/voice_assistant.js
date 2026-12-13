@@ -199,6 +199,8 @@ export default class VoiceAssistant {
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             this.analyser = this.audioContext.createAnalyser();
             this.analyser.fftSize = 256;
+            this.frequencyData = new Uint8Array(this.analyser.frequencyBinCount);
+            this.timeDomainData = new Float32Array(this.analyser.fftSize);
             const source = this.audioContext.createMediaStreamSource(this.micStream);
             source.connect(this.analyser);
             const resumePromise = this.audioContext.resume?.();
@@ -210,20 +212,18 @@ export default class VoiceAssistant {
 
     _getAudioLevel() {
         if (!this.analyser) return 0;
-        const data = new Uint8Array(this.analyser.frequencyBinCount);
-        this.analyser.getByteFrequencyData(data);
+        this.analyser.getByteFrequencyData(this.frequencyData);
         let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        return sum / data.length / 255; // 0..1
+        for (let i = 0; i < this.frequencyData.length; i++) sum += this.frequencyData[i];
+        return sum / this.frequencyData.length / 255; // 0..1
     }
 
     _getMicRms() {
         if (!this.analyser) return 0;
-        const samples = new Float32Array(this.analyser.fftSize);
-        this.analyser.getFloatTimeDomainData(samples);
+        this.analyser.getFloatTimeDomainData(this.timeDomainData);
         let energy = 0;
-        for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i];
-        return Math.sqrt(energy / samples.length);
+        for (let i = 0; i < this.timeDomainData.length; i++) energy += this.timeDomainData[i] * this.timeDomainData[i];
+        return Math.sqrt(energy / this.timeDomainData.length);
     }
 
     _finishMainSpeechSample() {
