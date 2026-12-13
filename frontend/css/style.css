@@ -5041,28 +5041,64 @@ summary:focus-visible {
 }
 .smooth-cursor {
     position: fixed;
+    inset: auto;
     left: 0;
     top: 0;
-    width: 22px;
-    height: 24px;
+    width: 19px;
+    height: 21px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: transparent;
     pointer-events: none;
     z-index: 2147483647;
     transform: translate(-50%, -50%);
-    color: var(--text-main);
+    --cursor-fill: #ffffff;
+    --cursor-border: #000000;
 }
 
+.smooth-cursor:popover-open {
+    display: block;
+}
+
+.smooth-cursor svg {
+    width: 19px;
+    height: 21px;
+}
+
+.smooth-cursor svg path:first-of-type {
+    fill: var(--cursor-fill);
+}
+
+.smooth-cursor svg path:nth-of-type(2) {
+    fill: none;
+    stroke: var(--cursor-border);
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+body.smooth-cursor-active,
 body.smooth-cursor-active *,
-body.smooth-cursor-active a,
-body.smooth-cursor-active button {
+html.smooth-cursor-active,
+html.smooth-cursor-active * {
     cursor: none !important;
 }
 
+body.smooth-cursor-active .cursor-dot,
+body.smooth-cursor-active .cursor-outline {
+    display: none !important;
+}
+
 html:not(.dark) .smooth-cursor {
-    color: #111827;
+    --cursor-fill: #ffffff;
+    --cursor-border: #000000;
 }
 
 html.dark .smooth-cursor {
-    color: #c0f010;
+    --cursor-fill: #000000;
+    --cursor-border: #ffffff;
 }
 
 @media (hover: none) and (pointer: coarse) {

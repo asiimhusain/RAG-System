@@ -1,8 +1,28 @@
 (() => {
+    if (window.matchMedia('(hover: none) and (pointer: coarse)').matches) return;
+    if (document.getElementById('smooth-cursor')) return;
+
+    const POINTER_STORAGE_KEY = 'rag-smooth-cursor-position-v1';
+    let restoredPointer = null;
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(POINTER_STORAGE_KEY) || 'null');
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+            restoredPointer = {
+                x: Math.max(0, Math.min(window.innerWidth, saved.x)),
+                y: Math.max(0, Math.min(window.innerHeight, saved.y))
+            };
+        }
+    } catch (error) {
+        // Keep the native cursor available if session storage is blocked.
+    }
+
     const cursor = document.createElement('div');
     cursor.id = 'smooth-cursor';
     cursor.className = 'smooth-cursor';
     cursor.setAttribute('aria-hidden', 'true');
+    cursor.style.visibility = restoredPointer ? 'visible' : 'hidden';
+    const supportsTopLayer = typeof cursor.showPopover === 'function' && typeof cursor.hidePopover === 'function';
+    if (supportsTopLayer) cursor.setAttribute('popover', 'manual');
     cursor.innerHTML = `
         <svg xmlns="http://www.w3.org/2000/svg" width="22" height="24" viewBox="0 0 50 54" fill="none" focusable="false">
             <g filter="url(#filter0_d_91_7928)">
@@ -22,17 +42,70 @@
                 </filter>
             </defs>
         </svg>`;
-    document.body.appendChild(cursor);
+    document.documentElement.appendChild(cursor);
+    if (restoredPointer) document.documentElement.classList.add('smooth-cursor-active');
 
-    if (window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
-        cursor.style.display = 'none';
-        return;
+    let isTopLayerCursor = false;
+    if (supportsTopLayer) {
+        try {
+            cursor.showPopover();
+            isTopLayerCursor = true;
+        } catch (error) {
+            cursor.removeAttribute('popover');
+        }
     }
 
-    document.body.classList.add('smooth-cursor-active');
+    let fallbackDialog = null;
+    let hasPointerPosition = Boolean(restoredPointer);
+    let lastClientX = restoredPointer?.x ?? window.innerWidth / 2;
+    let lastClientY = restoredPointer?.y ?? window.innerHeight / 2;
 
-    let targetX = window.innerWidth / 2;
-    let targetY = window.innerHeight / 2;
+    function getHostPoint(clientX, clientY, dialog) {
+        if (!dialog) return { x: clientX, y: clientY };
+        const rect = dialog.getBoundingClientRect();
+        const scaleX = dialog.offsetWidth ? rect.width / dialog.offsetWidth : 1;
+        const scaleY = dialog.offsetHeight ? rect.height / dialog.offsetHeight : 1;
+        return {
+            x: (clientX - rect.left) / (scaleX || 1),
+            y: (clientY - rect.top) / (scaleY || 1)
+        };
+    }
+
+    function syncCursorLayer(records = []) {
+        const openedDialog = records.find(({ target }) => target instanceof HTMLDialogElement && target.open)?.target;
+
+        if (isTopLayerCursor) {
+            if (openedDialog && cursor.matches(':popover-open')) {
+                cursor.hidePopover();
+                cursor.showPopover();
+            }
+            return;
+        }
+
+        const dialogs = [...document.querySelectorAll('dialog[open]')].filter((dialog) => dialog.open);
+        const nextDialog = dialogs[dialogs.length - 1] || null;
+        if (nextDialog === fallbackDialog) return;
+
+        fallbackDialog = nextDialog;
+        const point = getHostPoint(lastClientX, lastClientY, fallbackDialog);
+        x = point.x;
+        y = point.y;
+        targetX = point.x;
+        targetY = point.y;
+        (fallbackDialog || document.body).appendChild(cursor);
+        cursor.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
+    }
+
+    const dialogObserver = new MutationObserver(syncCursorLayer);
+    dialogObserver.observe(document.documentElement, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['open']
+    });
+
+    const initialPoint = getHostPoint(lastClientX, lastClientY, fallbackDialog);
+    let targetX = initialPoint.x;
+    let targetY = initialPoint.y;
     let x = targetX;
     let y = targetY;
     let scale = 1;
@@ -51,6 +124,9 @@
     const SCALE_LERP = 0.22;
     const VELOCITY_LERP = 0.22;
     const SPEED_THRESHOLD = 0.10;
+
+    cursor.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
+    syncCursorLayer();
 
     function lerpAngle(from, to, amount) {
         const difference = ((to - from + 540) % 360) - 180;
@@ -113,11 +189,43 @@
         frameId = requestAnimationFrame(update);
     }
 
-    function onMouseMove(event) {
-        targetX = event.clientX;
-        targetY = event.clientY;
+    function updatePointerPosition(clientX, clientY) {
+        lastClientX = clientX;
+        lastClientY = clientY;
+        const point = getHostPoint(lastClientX, lastClientY, fallbackDialog);
+        targetX = point.x;
+        targetY = point.y;
+        if (!hasPointerPosition) {
+            hasPointerPosition = true;
+            x = targetX;
+            y = targetY;
+            lastMouseX = targetX;
+            lastMouseY = targetY;
+            cursor.style.visibility = 'visible';
+            document.documentElement.classList.add('smooth-cursor-active');
+            cursor.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
+        }
         wakeUp();
     }
 
+    function onMouseMove(event) {
+        updatePointerPosition(event.clientX, event.clientY);
+    }
+
+    function savePointerPosition(event) {
+        if (event && event.pointerType && event.pointerType !== 'mouse') return;
+        if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+            updatePointerPosition(event.clientX, event.clientY);
+        }
+        if (!hasPointerPosition) return;
+        try {
+            sessionStorage.setItem(POINTER_STORAGE_KEY, JSON.stringify({ x: lastClientX, y: lastClientY }));
+        } catch (error) {
+            // Navigation still works if session storage is blocked.
+        }
+    }
+
     window.addEventListener('mousemove', onMouseMove, {passive: true});
+    window.addEventListener('pointerdown', savePointerPosition, {capture: true, passive: true});
+    window.addEventListener('pagehide', savePointerPosition);
 })();

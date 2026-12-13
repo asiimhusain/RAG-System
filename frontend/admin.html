@@ -15,22 +15,53 @@
                 document.documentElement.style.backgroundColor = '#ffffff';
                 document.documentElement.style.colorScheme = 'light';
             }
+            try {
+                if (!window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
+                    const pointer = JSON.parse(sessionStorage.getItem('rag-smooth-cursor-position-v1') || 'null');
+                    if (pointer && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+                        document.documentElement.classList.add('smooth-cursor-active');
+                    }
+                }
+            } catch (error) { }
         })();
     </script>
+    <style>
+        html.smooth-cursor-active,
+        html.smooth-cursor-active *,
+        body.smooth-cursor-active,
+        body.smooth-cursor-active * { cursor: none !important; }
+        body.smooth-cursor-active .cursor-dot,
+        body.smooth-cursor-active .cursor-outline { display: none !important; }
+        #smooth-cursor {
+            position: fixed; inset: auto; left: 0; top: 0; width: 19px; height: 21px;
+            margin: 0; padding: 0; border: 0; overflow: visible; background: transparent;
+            pointer-events: none; z-index: 2147483647; transform: translate(-50%, -50%);
+            --cursor-fill: #ffffff; --cursor-border: #000000;
+        }
+        #smooth-cursor:popover-open { display: block; }
+        #smooth-cursor svg { width: 19px; height: 21px; }
+        #smooth-cursor svg path:first-of-type { fill: var(--cursor-fill); }
+        #smooth-cursor svg path:nth-of-type(2) {
+            fill: none; stroke: var(--cursor-border); stroke-width: 2.4;
+            stroke-linecap: round; stroke-linejoin: round;
+        }
+        html.dark #smooth-cursor { --cursor-fill: #000000; --cursor-border: #ffffff; }
+    </style>
+    <script src="/static/js/app_cursor.js?v=asim-smooth-cursor-5"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin · RAG PIPELINE</title>
     <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=asim-smooth-cursor-1" rel="stylesheet">
+    <link href="/static/css/style.css?v=asim-smooth-cursor-7" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
     </script>
 </head>
 
-<body class="antialiased min-h-screen bg-[var(--bg-main)]">
+<body class="smooth-cursor-active antialiased min-h-screen bg-[var(--bg-main)]">
     <nav id="admin-navbar" class="app-header" hidden>
         <a href="/" class="brand"><span class="brand-mark">R</span> RAG PIPELINE</a>
         <div class="workspace-nav">
@@ -514,7 +545,6 @@
     </dialog>
 
     <script type="module" src="/static/js/components/admin.js?v=admin-notifications-panel-1"></script>
-    <script src="/static/js/app_cursor.js?v=asim-smooth-cursor-1" defer></script>
 </body>
 
 </html>
