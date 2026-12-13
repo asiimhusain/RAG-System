@@ -11,7 +11,6 @@ import unicodedata
 from typing import List
 
 from langchain_core.documents import Document
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.config import settings
 from app.core.hybrid_retrieval import terms, expand_query
 from app.core.query_processor import extract_entities, detect_language
@@ -237,11 +236,6 @@ def vector_similarity(a,b):
 
 
 class DocumentProcessor:
-    def __init__(self):
-        # Used only to verify historical behavior; new ingestion uses dynamic chunks.
-        self.text_splitter=RecursiveCharacterTextSplitter(chunk_size=settings.CHUNK_SIZE,chunk_overlap=settings.CHUNK_OVERLAP,
-            separators=["\n\n","\n"," ",""],add_start_index=True)
-
     def extract_text_content(self,file_path:str,filename=None)->str:
         ext=Path(file_path).suffix.lower()
         page_starts=[];headings=[];parts=[];length=0

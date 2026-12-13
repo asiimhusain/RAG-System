@@ -14,14 +14,15 @@ if (architectureDialog && architectureSvg && architectureTab && closeArchitectur
 
     const nodes = [
         { id: 'user-question', label: 'User question', x: 70, y: 110, side: 'right', color: 'gold' },
-        { id: 'chat-voice-ui', label: 'Chat + voice UI', x: 300, y: 110, side: 'right', color: 'cyan' },
+        { id: 'chat-voice-ui', label: 'Chat + interruptible voice UI', x: 300, y: 110, side: 'right', color: 'cyan' },
         { id: 'fastapi-query-api', label: 'FastAPI query API', x: 535, y: 180, side: 'right', color: 'blue' },
+        { id: 'temporary-chat-attachments', label: 'Temporary chat file context', x: 535, y: 75, side: 'right', color: 'teal' },
         { id: 'query-planner', label: 'Query understanding + planning', x: 770, y: 75, side: 'right', color: 'blue' },
         { id: 'architecture-router', label: 'RAG architecture router', x: 770, y: 175, side: 'right', color: 'blue' },
         { id: 'local-rag-tools', label: 'Local knowledge tools', x: 770, y: 285, side: 'right', color: 'teal' },
         { id: 'hybrid-search', label: 'Hybrid vector + keyword search', x: 1035, y: 130, side: 'right', color: 'blue' },
         { id: 'reranker', label: 'Optional Jina reranking', x: 1035, y: 235, side: 'right', color: 'cyan' },
-        { id: 'grounded-context', label: 'Evidence guard + freshness checks', x: 1300, y: 180, side: 'left', color: 'blue' },
+        { id: 'grounded-context', label: 'Evidence, freshness + resume review', x: 1300, y: 180, side: 'left', color: 'blue' },
         { id: 'llm-provider', label: 'OpenAI-compatible LLM', x: 1300, y: 290, side: 'left', color: 'teal' },
         { id: 'streamed-answer', label: 'Streamed answer to chat', x: 1500, y: 400, side: 'left', color: 'cyan' },
 
@@ -31,13 +32,15 @@ if (architectureDialog && architectureSvg && architectureTab && closeArchitectur
         { id: 'content-extraction', label: 'Extract / OCR / chunk', x: 535, y: 430, side: 'right', color: 'teal' },
         { id: 'embeddings', label: 'Jina or optional local embeddings', x: 800, y: 430, side: 'right', color: 'cyan' },
         { id: 'chromadb', label: 'ChromaDB (local by default or cloud)', x: 1035, y: 430, side: 'right', color: 'gold' },
-        { id: 'sqlite-history-memory', label: 'SQLite history, catalog, memory + jobs', x: 1300, y: 510, side: 'left', color: 'gold' }
+        { id: 'sqlite-history-memory', label: 'SQLite history, catalog, memory, feedback + jobs', x: 1300, y: 510, side: 'left', color: 'gold' }
     ];
 
     const edges = [
         ['user-question', 'chat-voice-ui'],
         ['chat-voice-ui', 'fastapi-query-api'],
         ['fastapi-query-api', 'query-planner'],
+        ['fastapi-query-api', 'temporary-chat-attachments'],
+        ['temporary-chat-attachments', 'query-planner'],
         ['query-planner', 'architecture-router'],
         ['architecture-router', 'hybrid-search'],
         ['hybrid-search', 'chromadb'],

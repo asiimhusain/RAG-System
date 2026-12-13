@@ -7,9 +7,11 @@ RAG Pipeline is a self-hosted retrieval-augmented generation workspace for askin
 - **Conversation-aware query planning:** resolves follow-up questions, classifies intent, detects ambiguity, and decomposes complex questions into focused retrieval branches. Model-assisted planning is optional; local planning remains available.
 - **Hybrid retrieval:** combines semantic vector search with lexical search, metadata filters, diversity selection, and optional Jina reranking.
 - **Evidence-aware answers:** checks claims and cited source IDs against retrieved passages, considers source freshness and possible conflicts, and returns a refusal or caveat when the evidence is insufficient.
-- **Focused document analysis:** scope questions to selected files, or compare exactly two selected documents side by side with retrieved evidence excerpts.
+- **Focused document analysis:** ask about temporary PDF, Word, Excel, CSV, text, and image attachments without adding them to the knowledge base; scope questions to selected indexed files or compare exactly two selected documents side by side.
+- **Resume review:** request a role-specific, evidence-based 0–100 resume estimate with strengths and improvement suggestions. It is a subjective estimate, not an ATS result or hiring prediction.
 - **Versioned knowledge base:** browse indexed files and versions, search and filter by metadata, and organize content by knowledge base and folder.
-- **Voice and memory:** use voice input or the live voice assistant, and optionally save preferences or recall relevant conversation context.
+- **Voice and memory:** use voice input and spoken replies, interrupt a reply with a foreground spoken request, and optionally save preferences or recall relevant conversation context.
+- **Answer controls and feedback:** choose research depth, response style, generation model, retrieval strategy, and memory behavior. Rate answers and leave a reason; later Auto mode requests in that chat can use the latest feedback to adjust research depth or response style.
 - **Admin ingestion:** admins can upload supported files and index administrator-approved HTTPS websites. The document processor handles supported text, office, spreadsheet, archive, image, audio, video, and code formats.
 - **Optional agent tools:** run bounded, permission-gated multi-step tasks when enabled by server configuration and explicitly requested.
 
@@ -17,8 +19,10 @@ RAG Pipeline is a self-hosted retrieval-augmented generation workspace for askin
 
 ```mermaid
 flowchart LR
-    UI[Chat and voice UI] --> API[FastAPI query API]
-    API --> PLAN[Query understanding and planning]
+    UI[Chat and interruptible voice UI] --> API[FastAPI query API]
+    API --> ATTACH[Temporary attachment extraction]
+    ATTACH --> PLAN[Query understanding and planning]
+    API --> PLAN
     PLAN --> ROUTER[RAG architecture router]
     ROUTER --> RETRIEVE[Hybrid retrieval]
     RETRIEVE --> CHROMA[(Chroma vector store)]
@@ -26,9 +30,11 @@ flowchart LR
     RERANK --> LLM[OpenAI-compatible model API]
     ROUTER --> TOOLS[Permission-gated tools]
     TOOLS --> LLM
-    LLM --> GUARD[Evidence and claim checks]
+    LLM --> GUARD[Evidence, freshness, and resume checks]
     GUARD --> UI
-    API <--> SQLITE[(SQLite history, knowledge catalog, jobs, evaluation, audit)]
+    UI --> FEEDBACK[Answer rating and reason]
+    FEEDBACK --> API
+    API <--> SQLITE[(SQLite history, knowledge catalog, memory, feedback, jobs, evaluation, audit)]
     SQLITE --> PLAN
 
     ADMIN[Admin console] --> CONTENT[Content API]
@@ -38,7 +44,7 @@ flowchart LR
     EMBED --> CHROMA
 ```
 
-The default vector store is local ChromaDB. Chroma Cloud is available with `CHROMA_MODE=cloud` and its credentials. Chat history, the knowledge catalog, background jobs, evaluation, and security audit data remain in local SQLite databases even when Chroma Cloud is selected.
+Chat attachments are extracted into temporary request context and are not embedded into or saved in the indexed knowledge base. Admin uploads and approved websites follow the persistent extraction, embedding, and indexing path shown above. The default vector store is local ChromaDB. Chroma Cloud is available with `CHROMA_MODE=cloud` and its credentials. Chat history, the knowledge catalog, memory, answer feedback, background jobs, evaluation, and security audit data remain in local SQLite databases even when Chroma Cloud is selected.
 
 ## Requirements
 
@@ -46,7 +52,7 @@ The default vector store is local ChromaDB. Chroma Cloud is available with `CHRO
 - An OpenAI-compatible generation API key and a Jina API key for the default remote generation, embedding, and reranking configuration
 - Optional tools for particular media formats, such as Tesseract or FFmpeg, when enabled in configuration
 
-The default requirements use the Jina API instead of installing a local model runtime. To enable local Sentence Transformers embeddings, install `requirements-local-embeddings.txt` after creating the application environment; local model inference can require substantial disk space and memory.
+The default requirements use the Jina API instead of installing a local model runtime. The code supports local Sentence Transformers embeddings through `PERF_LOCAL_EMBEDDING_PATH`, but the optional dependency manifest is absent from this checkout. Install a compatible `sentence-transformers` runtime manually before selecting that mode.
 
 ## Run locally
 
@@ -57,13 +63,7 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-If you plan to use local Sentence Transformers embeddings, install the optional dependencies with:
-
-```powershell
-python -m pip install -r requirements-local-embeddings.txt
-```
-
-For a Docker image with local embedding support, build it with `--build-arg INSTALL_LOCAL_EMBEDDINGS=true`. The Azure deploy script accepts `-EnableLocalEmbeddings` to pass the same build option; leave it off for the smaller default image.
+The Dockerfile still copies `requirements-local-embeddings.txt`, which is absent from this checkout. Restore that manifest before building the Docker image. Once restored, `--build-arg INSTALL_LOCAL_EMBEDDINGS=true` enables the local embedding dependencies; the Azure deploy script accepts `-EnableLocalEmbeddings` for the same option.
 
 Add the required provider credentials to `.env`. By default, generation uses the OpenRouter-compatible endpoint configured in `OPENAI_BASE_URL`, and embeddings use Jina. Local ChromaDB is selected by default with `CHROMA_MODE=local`.
 
@@ -103,7 +103,7 @@ Configuration is read from environment variables or `.env`; `.env` must stay pri
 | `PERF_LOCAL_EMBEDDING_PATH` | Optional path to a locally available Sentence Transformers model. |
 | `APP_ADMIN_USERNAME`, `APP_ADMIN_PASSWORD` | Credentials for the protected Admin Console. Set a strong unique password for remote deployments. |
 
-See `.env.example` for the full set of retrieval, memory, voice, ingestion, security, and performance options.
+`.env.example` contains the environment variable names present in the local `.env` file. Replace environment-specific values with your deployment's values. Other optional settings have defaults in `app/config.py`; add only the overrides your deployment needs.
 
 ## Data and deployment
 
@@ -114,7 +114,7 @@ Generated data is stored under `data/` by default:
 
 Both folders are runtime data and are excluded from source control. To reset a local installation, stop the RAG server and clear the contents of these folders; this permanently removes application databases, indexes, and uploaded files. Back up these folders before resetting if the data matters.
 
-For production, point `DATA_DIR` at a persistent writable volume and keep regular backups. The local Chroma and SQLite stores are designed for a single application instance; do not share the same local data directory across multiple server instances. Using Chroma Cloud moves only vector storage to the cloud; SQLite data still needs a persistent local volume. Set `APP_PRODUCTION=true`, configure strong owner and administrator passwords, and review the production security settings in `.env.example` before exposing the app remotely.
+For production, point `DATA_DIR` at a persistent writable volume and keep regular backups. The local Chroma and SQLite stores are designed for a single application instance; do not share the same local data directory across multiple server instances. Using Chroma Cloud moves only vector storage to the cloud; SQLite data still needs a persistent local volume. Set `APP_PRODUCTION=true`, configure strong owner and administrator passwords, and review the relevant settings in `app/config.py` before exposing the app remotely.
 
 ### First deployment to a new Azure account
 

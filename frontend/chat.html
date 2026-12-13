@@ -50,7 +50,7 @@
     <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=asim-smooth-cursor-9" rel="stylesheet">
+    <link href="/static/css/style.css?v=asim-smooth-cursor-11" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
@@ -188,6 +188,8 @@
             <header class="architecture-window-header">
                 <div>
                     <h2 id="architecture-title">RAG System Architecture</h2>
+                    <p>Choose Auto routing or Hybrid, Self/Corrective/Adaptive, Agentic, Graph, Multi-Hop, RAPTOR, Fusion, SQL or Temporal RAG.</p>
+                    <p>Chat attachments are processed temporarily; Admin uploads and approved websites are indexed.</p>
                 </div>
                 <button id="close-architecture" type="button" aria-label="Close architecture window">
                     <i data-lucide="x" class="w-5 h-5"></i>
@@ -195,7 +197,7 @@
             </header>
             <div class="architecture-graph-frame">
                 <svg id="architecture-svg" class="architecture-svg" viewBox="0 0 1561 536"
-                    role="group" aria-label="Interactive diagram of query planning, hybrid retrieval, evidence validation, ingestion, and storage"></svg>
+                    role="group" aria-label="Interactive diagram of query planning, private attachments, retrieval, evidence validation, feedback, ingestion, and storage"></svg>
             </div>
         </section>
     </dialog>
@@ -223,8 +225,8 @@
                     </article>
                     <article class="resource-card is-amber">
                         <span class="resource-icon"><i data-lucide="files"></i></span>
-                        <h3>Ask About Your Files</h3>
-                        <p>Attach an image, PDF, Excel, TXT or Word file and ask a question about its contents.</p>
+                        <h3>Ask About and Compare Files</h3>
+                        <p>Ask privately about PDF, Word, Excel, CSV, text or image attachments, or compare two selected knowledge-base documents.</p>
                     </article>
                     <article class="resource-card is-green">
                         <span class="resource-icon"><i data-lucide="library"></i></span>
@@ -234,7 +236,12 @@
                     <article class="resource-card is-cyan">
                         <span class="resource-icon"><i data-lucide="audio-lines"></i></span>
                         <h3>Voice Assistant</h3>
-                        <p>Ask questions aloud, use voice input, and listen to generated responses.</p>
+                        <p>Speak with the assistant, hear replies, and interrupt playback with a foreground spoken request.</p>
+                    </article>
+                    <article class="resource-card is-coral">
+                        <span class="resource-icon"><i data-lucide="scan-text"></i></span>
+                        <h3>Resume Review</h3>
+                        <p>Request an evidence-based, role-specific 0–100 estimate with strengths and improvement suggestions.</p>
                     </article>
                 </section>
                 <section id="more-features" class="resources-more" aria-label="More workspace features" hidden>
@@ -247,7 +254,12 @@
                         <article class="resource-card is-coral">
                             <span class="resource-icon"><i data-lucide="sliders-horizontal"></i></span>
                             <h3>Retrieval &amp; Model Controls</h3>
-                            <p>Select an available retrieval architecture, model, and research mode.</p>
+                            <p>Choose research depth, answer style, generation model, retrieval strategy, and memory behavior.</p>
+                        </article>
+                        <article class="resource-card is-cyan">
+                            <span class="resource-icon"><i data-lucide="message-square-heart"></i></span>
+                            <h3>Answer Feedback</h3>
+                            <p>Rate a reply and explain what to improve; Auto mode can adapt style or depth later in that chat.</p>
                         </article>
                         <article class="resource-card is-green">
                             <span class="resource-icon"><i data-lucide="file-text"></i></span>
@@ -277,12 +289,12 @@
                         <article class="resource-card is-cyan">
                             <span class="resource-icon"><i data-lucide="upload"></i></span>
                             <h3>Content Ingestion</h3>
-                            <p>Admins upload supported files and index approved HTTPS websites.</p>
+                            <p>Admins index documents, spreadsheets, presentations, archives, images, media and code, plus approved HTTPS websites.</p>
                         </article>
                         <article class="resource-card is-coral">
                             <span class="resource-icon"><i data-lucide="chart-column"></i></span>
                             <h3>Admin Console</h3>
-                            <p>Monitor vector-store health, embedding model, and indexed content.</p>
+                            <p>Monitor vector-store health, embedding model, ingestion jobs, indexed content, and chat history.</p>
                         </article>
                         <article class="resource-card is-green">
                             <span class="resource-icon"><i data-lucide="database"></i></span>
@@ -363,7 +375,7 @@
         <div class="settings-footer"><button id="done-research-settings" type="button">Done</button></div>
     </dialog>
 
-    <script type="module" src="/static/js/components/architecture.js?v=rag-system-map-1"></script>
+    <script type="module" src="/static/js/components/architecture.js?v=rag-system-map-2"></script>
     <script type="module" src="/static/js/components/features.js?v=rag-features-1"></script>
     <script type="module" src="/static/js/components/chat.js?v=chat-voice-interruption-1"></script>
 </body>

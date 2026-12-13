@@ -6,7 +6,6 @@ pydantic-settings>=2.5,<3
 chromadb>=1.0,<2
 langchain-chroma>=0.2,<2
 langchain-core>=0.3,<2
-langchain-text-splitters>=0.3,<2
 httpx[socks]>=0.27,<1
 # Keep SOCKS support explicit for proxy-enabled deployments.
 socksio>=1.0,<2
