@@ -2,6 +2,8 @@
 
 RAG Pipeline is a self-hosted retrieval-augmented generation workspace for asking questions over an indexed knowledge base. It combines a FastAPI backend, a browser chat UI, Chroma vector search, SQLite application data, and configurable language-model and embedding providers.
 
+Live : https://ragpipeline.grayground-1f565d06.centralindia.azurecontainerapps.io
+
 ## What it does
 
 - **Conversation-aware query planning:** resolves follow-up questions, classifies intent, detects ambiguity, and decomposes complex questions into focused retrieval branches. Model-assisted planning is optional; local planning remains available.
