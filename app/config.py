@@ -1,6 +1,6 @@
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import Field, model_validator
 from pathlib import Path
 from typing import Literal
 
@@ -11,11 +11,13 @@ class Settings(BaseSettings):
     OPENAI_BASE_URL: str = "https://openrouter.ai/api/v1"
     JINA_API_KEY: str = ""
     JINA_API_KEY_2: str = ""
-    CHROMA_API_KEY: str = Field(default="", validation_alias=AliasChoices("CHROMA_API_KEY", "CHROMA_CLOUD_API_KEY"))
-    CHROMA_TENANT: str = ""
-    CHROMA_DATABASE: str = "rag-system"
-    CHROMA_MODE: Literal["local", "cloud"] = "local"
-    CHROMA_SAFE_FAILOVER: bool = False  # Opt in after verifying both collections; writes are mirrored.
+    PINECONE_API_KEY: str = ""
+    PINECONE_INDEX: str = "rag-system"
+    PINECONE_NAMESPACE: str = "rag-system"
+    PINECONE_DIMENSION: int = Field(default=1024, ge=1, le=20000)
+    PINECONE_CLOUD: Literal["aws", "gcp"] = "aws"
+    PINECONE_REGION: str = "us-east-1"
+    PINECONE_CREATE_TIMEOUT_SECONDS: int = Field(default=180, ge=30, le=600)
     APP_PRODUCTION: bool = False
     APP_ADMIN_USERNAME: str = "admin"
     APP_ADMIN_PASSWORD: str = ""  # Local-only development default is adminpass.
@@ -180,7 +182,6 @@ class Settings(BaseSettings):
     RETRIEVAL_TOP_K: int = 12
     RERANK_TOP_N: int = 3
     RERANK_TIMEOUT_SECONDS: float = Field(default=2.5, gt=0, le=30)
-    HYBRID_INDEX_TTL_SECONDS: int = Field(default=600, ge=1, le=3600)
     RETRIEVAL_CONTEXT_CHARS: int = Field(default=1200, ge=500, le=8000)
     RETRIEVAL_MMR_DIVERSITY: float = Field(default=0.25, ge=0, le=0.9)
     

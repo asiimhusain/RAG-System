@@ -2,6 +2,7 @@ import ApiService from '../services/api.js';
 import { ThemeManager } from './utils.js';
 
 const byId = id => document.getElementById(id);
+const VISIBLE_DOCUMENT_ROWS = 6;
 
 const TAB_META = {
     library: {
@@ -15,10 +16,12 @@ export class DocumentsUI {
         this.documents = [];
         this.statusBadge = byId('db-status');
         this.tbody = byId('documents-tbody');
+        this.tableWrap = this.tbody?.closest('.docs-table-wrap');
         this.searchEl = byId('documents-search');
 
         this.init();
         this.refreshAll();
+        window.addEventListener('resize', () => this.fitTableViewport(), { passive: true });
     }
 
     init() {
@@ -83,14 +86,14 @@ export class DocumentsUI {
                 this.statusBadge.classList.remove('is-offline');
                 this.statusBadge.classList.add('is-online');
             }
-            if (textEl) textEl.textContent = 'Index available';
+            if (textEl) textEl.textContent = 'Pinecone Active';
         } catch (e) {
             console.error(e);
             if (this.statusBadge) {
                 this.statusBadge.classList.remove('is-online');
                 this.statusBadge.classList.add('is-offline');
             }
-            if (textEl) textEl.textContent = 'Offline';
+            if (textEl) textEl.textContent = 'Pinecone Unactive';
             if (byId('stat-status')) byId('stat-status').textContent = 'ERROR';
         }
     }
@@ -179,6 +182,7 @@ export class DocumentsUI {
                 : 'No files are indexed yet. Ask an admin to add documents.';
             tr.appendChild(td);
             this.tbody.appendChild(tr);
+            this.fitTableViewport(true);
             return;
         }
 
@@ -217,6 +221,22 @@ export class DocumentsUI {
             rows.appendChild(tr);
         }
         this.tbody.appendChild(rows);
+        this.fitTableViewport(true);
+    }
+
+    fitTableViewport(resetScroll = false) {
+        if (!this.tableWrap || !this.tbody) return;
+        const rows = Array.from(this.tbody.rows);
+        if (resetScroll) this.tableWrap.scrollTop = 0;
+        if (rows.length <= VISIBLE_DOCUMENT_ROWS) {
+            this.tableWrap.style.maxHeight = 'none';
+            return;
+        }
+
+        const headerHeight = this.tbody.closest('table')?.tHead?.getBoundingClientRect().height || 0;
+        const visibleRowsHeight = rows.slice(0, VISIBLE_DOCUMENT_ROWS)
+            .reduce((total, row) => total + row.getBoundingClientRect().height, 0);
+        this.tableWrap.style.maxHeight = `${Math.ceil(headerHeight + visibleRowsHeight + 2)}px`;
     }
 
 

@@ -1,4 +1,4 @@
-"""Local hybrid retrieval primitives; Chroma remains the source of truth."""
+"""Local hybrid retrieval primitives layered over the Pinecone vector index."""
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 import math
@@ -124,14 +124,14 @@ class HybridIndex:
 
     @classmethod
     def from_store(cls, store):
-        count = store._collection.count()
+        count = store.count()
         records = []
         for offset in range(0, count, 256):
             batch = store.get(limit=256, offset=offset, include=["documents", "metadatas", "embeddings"])
             for i, record_id in enumerate(batch["ids"]):
                 records.append(Record(record_id, Document(id=record_id, page_content=batch["documents"][i], metadata=batch["metadatas"][i] or {}), batch["embeddings"][i]))
-        if count != len(records) or count != store._collection.count():
-            raise RuntimeError("Collection changed during retrieval snapshot")
+        if count != len(records) or count != store.count():
+            raise RuntimeError("Pinecone index changed during retrieval snapshot")
         return cls(records)
 
     def eligible(self, filters):

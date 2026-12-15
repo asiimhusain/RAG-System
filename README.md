@@ -1,6 +1,6 @@
 # RAG Pipeline
 
-RAG Pipeline is a self-hosted retrieval-augmented generation workspace for asking questions over an indexed knowledge base. It combines a FastAPI backend, a browser chat UI, Chroma vector search, SQLite application data, and configurable language-model and embedding providers.
+RAG Pipeline is a self-hosted retrieval-augmented generation workspace for asking questions over an indexed knowledge base. It combines a FastAPI backend, a browser chat UI, Pinecone vector search, SQLite application data, and configurable language-model and embedding providers.
 
 Live : https://ragpipeline.grayground-1f565d06.centralindia.azurecontainerapps.io
 
@@ -27,8 +27,8 @@ flowchart LR
     API --> PLAN
     PLAN --> ROUTER[RAG architecture router]
     ROUTER --> RETRIEVE[Hybrid retrieval]
-    RETRIEVE --> CHROMA[(Chroma vector store)]
-    CHROMA --> RERANK[Optional reranker]
+    RETRIEVE --> PINECONE[(Pinecone vector index)]
+    PINECONE --> RERANK[Optional reranker]
     RERANK --> LLM[OpenAI-compatible model API]
     ROUTER --> TOOLS[Permission-gated tools]
     TOOLS --> LLM
@@ -43,14 +43,15 @@ flowchart LR
     KB[Knowledge Base UI] --> CONTENT
     CONTENT --> EXTRACT[Extraction, OCR, and chunking]
     EXTRACT --> EMBED[Remote or optional local embeddings]
-    EMBED --> CHROMA
+    EMBED --> PINECONE
 ```
 
-Chat attachments are extracted into temporary request context and are not embedded into or saved in the indexed knowledge base. Admin uploads and approved websites follow the persistent extraction, embedding, and indexing path shown above. The default vector store is local ChromaDB. Chroma Cloud is available with `CHROMA_MODE=cloud` and its credentials. Chat history, the knowledge catalog, memory, answer feedback, background jobs, evaluation, and security audit data remain in local SQLite databases even when Chroma Cloud is selected.
+Chat attachments are extracted into temporary request context and are not embedded into or saved in the indexed knowledge base. Admin uploads and approved websites follow the persistent extraction, embedding, and indexing path shown above. Pinecone stores vectors and chunk metadata; chat history, the knowledge catalog, memory, answer feedback, background jobs, evaluation, and security audit data remain in local SQLite databases.
 
 ## Requirements
 
 - Python 3.11 or newer
+- A Pinecone account and API key for vector storage
 - An OpenAI-compatible generation API key and a Jina API key for the default remote generation, embedding, and reranking configuration
 - Optional tools for particular media formats, such as Tesseract or FFmpeg, when enabled in configuration
 
@@ -67,7 +68,7 @@ Copy-Item .env.example .env
 
 For a Docker image with local embedding support, build it with `--build-arg INSTALL_LOCAL_EMBEDDINGS=true`. The Azure deploy script accepts `-EnableLocalEmbeddings` to pass the same build option; leave it off for the smaller default image.
 
-Add the required provider credentials to `.env`. By default, generation uses the OpenRouter-compatible endpoint configured in `OPENAI_BASE_URL`, and embeddings use Jina. Local ChromaDB is selected by default with `CHROMA_MODE=local`.
+Add the required provider credentials to `.env`. By default, generation uses the OpenRouter-compatible endpoint configured in `OPENAI_BASE_URL`, embeddings use Jina, and Pinecone stores vectors. The app creates the configured Pinecone serverless index if it does not already exist. The default index uses 1024 dimensions and cosine similarity to match `jina-embeddings-v5-text-small`.
 
 Start the app:
 
@@ -99,8 +100,11 @@ Configuration is read from environment variables or `.env`; `.env` must stay pri
 | --- | --- |
 | `OPENAI_API_KEY` | Generation API credential; `OPENAI_BASE_URL` selects the compatible provider endpoint. |
 | `JINA_API_KEY` | Default remote embedding and reranking credential. |
-| `CHROMA_MODE` | `local` by default, or `cloud` to use Chroma Cloud for vector data. |
-| `CHROMA_API_KEY`, `CHROMA_TENANT`, `CHROMA_DATABASE` | Chroma Cloud connection details. |
+| `PINECONE_API_KEY` | Pinecone project API key. Keep it in server-side `.env` or deployment secrets. |
+| `PINECONE_INDEX`, `PINECONE_NAMESPACE` | Index and namespace used for the knowledge base. |
+| `PINECONE_DIMENSION` | Dense-vector dimension; defaults to `1024` for the configured Jina model. |
+| `PINECONE_CLOUD`, `PINECONE_REGION` | Serverless index cloud and region used when the app creates the index. |
+| `PINECONE_CREATE_TIMEOUT_SECONDS` | Maximum wait for a newly created index to become ready. |
 | `DATA_DIR` | Root for generated uploads and application databases; defaults to the project `data/` folder. |
 | `PERF_LOCAL_EMBEDDING_PATH` | Optional path to a locally available Sentence Transformers model. |
 | `APP_ADMIN_USERNAME`, `APP_ADMIN_PASSWORD` | Credentials for the protected Admin Console. Set a strong unique password for remote deployments. |
@@ -112,11 +116,13 @@ Configuration is read from environment variables or `.env`; `.env` must stay pri
 Generated data is stored under `data/` by default:
 
 - `data/uploads/` holds uploaded source files and temporary ingestion files.
-- `data/db/` holds the Chroma index and SQLite databases for chat history, knowledge metadata, jobs, evaluation, and security auditing.
+- `data/db/` holds SQLite databases for chat history, knowledge metadata, jobs, evaluation, and security auditing. Pinecone stores the vector index remotely.
 
-Both folders are runtime data and are excluded from source control. To reset a local installation, stop the RAG server and clear the contents of these folders; this permanently removes application databases, indexes, and uploaded files. Back up these folders before resetting if the data matters.
+Both folders are runtime data and are excluded from source control. To reset a local installation, stop the RAG server and clear the contents of these folders; this permanently removes local application databases and uploaded files. Pinecone vectors are stored remotely and must be cleared from Pinecone separately. Back up these folders before resetting if the data matters.
 
-For production, point `DATA_DIR` at a persistent writable volume and keep regular backups. The local Chroma and SQLite stores are designed for a single application instance; do not share the same local data directory across multiple server instances. Using Chroma Cloud moves only vector storage to the cloud; SQLite data still needs a persistent local volume. Set `APP_PRODUCTION=true`, configure strong owner and administrator passwords, and review the relevant settings in `app/config.py` before exposing the app remotely.
+For production, point `DATA_DIR` at a persistent writable volume and keep regular backups. SQLite application data still needs a persistent local volume and the app should run as a single instance. Set `APP_PRODUCTION=true`, configure strong owner and administrator passwords, and review the relevant settings in `app/config.py` before exposing the app remotely.
+
+Existing local Chroma indexes are not imported automatically. Re-index the source documents through the Admin Console or migrate their vectors into the configured Pinecone index before relying on the new store. The old files under `data/db/` are left untouched by the app.
 
 ### First deployment to a new Azure account
 
@@ -164,15 +170,15 @@ Then create the Container Apps environment and app in Azure Portal using the new
 - Add `APP_ADMIN_PASSWORD` as a secret, at least 16 characters.
 - Add `OPENAI_API_KEY` and `JINA_API_KEY` as secrets for the default generation and embedding setup.
 - Set environment variables `APP_PRODUCTION=true` and `DATA_DIR=/app/data`.
-- Mount an Azure Files share read/write at `/app/data` before using the app. This path stores uploads, the local Chroma index, and SQLite records.
+- Mount an Azure Files share read/write at `/app/data` before using the app. This path stores uploads and SQLite records; vectors live in Pinecone.
 
 In the Container App, use its Storage mounts settings to connect an Azure Files share and mount it at `/app/data`. Azure Files data persists across container restarts; unmounted container storage is ephemeral. [Azure storage mount instructions](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts) describe the portal setup. After creating the new revision, check **Revisions and replicas** and confirm the latest revision is healthy and receives 100% of traffic. In multiple-revision mode, set the latest revision's traffic to 100% manually.
 
 ### Replace an existing Azure Container App image
 
-This repository includes a Docker image and a PowerShell deploy script for updating an existing Azure Container App. The script builds this checkout for Linux, pushes a uniquely tagged image to the existing Azure Container Registry, and updates the selected app container. It keeps the app's existing environment variables, secrets, and ingress settings, caps the app at one replica to match its local SQLite/Chroma storage, and routes all traffic to the newest revision when the app uses multiple-revision mode. The local `.env` file is excluded from the image; provider keys and passwords must already be configured in the Container App.
+This repository includes a Docker image and a PowerShell deploy script for updating an existing Azure Container App. The script builds this checkout for Linux, pushes a uniquely tagged image to the existing Azure Container Registry, and updates the selected app container. It keeps the app's existing environment variables, secrets, and ingress settings, caps the app at one replica to match its local SQLite storage, and routes all traffic to the newest revision when the app uses multiple-revision mode. The local `.env` file is excluded from the image; provider keys and passwords, including `PINECONE_API_KEY`, must be configured in the Container App.
 
-Before running it, install Docker Desktop and Azure CLI, sign in with `az login`, and confirm the existing app can pull from the selected registry. The app must mount an Azure Files share over its `DATA_DIR` (default `/app/data`); the script checks for that mount and stops before pushing if it is missing. This protects the Chroma index, uploads, and SQLite records from being left on ephemeral container storage. The existing app's ingress target port should be `8000`; label-based revision mode must be switched to single or multiple revision mode first.
+Before running it, install Docker Desktop and Azure CLI, sign in with `az login`, and confirm the existing app can pull from the selected registry. The app must mount an Azure Files share over its `DATA_DIR` (default `/app/data`); the script checks for that mount and stops before pushing if it is missing. This protects uploads and SQLite records from being left on ephemeral container storage. The existing app's ingress target port should be `8000`; label-based revision mode must be switched to single or multiple revision mode first.
 
 Run from the repository root in PowerShell:
 

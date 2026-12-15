@@ -445,12 +445,12 @@ export class AdminUI {
         const chunks = row.document_count ?? 0;
         const status = String(row.status || 'unknown').toUpperCase();
         const model = row.embedding_model || '—';
-        const mode = String(row.chroma_mode || 'local').toUpperCase();
+        const mode = String(row.vector_store || 'Pinecone').toUpperCase();
 
         if (byId('admin-count')) byId('admin-count').textContent = chunks;
         if (byId('admin-status')) byId('admin-status').textContent = status;
         if (byId('admin-model')) byId('admin-model').textContent = model;
-        if (byId('admin-mode-foot')) byId('admin-mode-foot').textContent = `Mode: ${mode}`;
+        if (byId('admin-mode-foot')) byId('admin-mode-foot').textContent = `Vector store: ${mode}`;
 
         if (byId('admin-spec-mode')) byId('admin-spec-mode').textContent = mode;
         if (byId('admin-spec-model')) byId('admin-spec-model').textContent = model;
@@ -461,7 +461,7 @@ export class AdminUI {
         if (pill && pillText) {
             pill.classList.remove('is-online', 'is-offline');
             pill.classList.add(status === 'RUNNING' ? 'is-online' : 'is-offline');
-            pillText.textContent = status === 'RUNNING' ? 'Index Online' : 'Offline';
+            pillText.textContent = status === 'RUNNING' ? 'Pinecone Active' : 'Pinecone Unactive';
         }
         this.setNotificationHealth(status === 'RUNNING', status === 'RUNNING' ? 'System is online' : `System status: ${status}`);
     }

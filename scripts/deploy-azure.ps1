@@ -80,7 +80,7 @@ if ($app.revisionMode -eq "Labels") {
     throw "This app uses labels revision mode. Update its revision label routing manually before deploying."
 }
 if ($null -ne $app.minReplicas -and [int] $app.minReplicas -gt 1) {
-    throw "This app requires at least $($app.minReplicas) replicas. The RAG app's local SQLite/Chroma data requires a single replica."
+    throw "This app requires at least $($app.minReplicas) replicas. The RAG app's local SQLite data requires a single replica."
 }
 
 $dataDir = "/app/data"
@@ -103,7 +103,7 @@ foreach ($mount in @($targetContainer.volumeMounts)) {
     }
 }
 if (-not $persistentDataMountFound) {
-    throw "No Azure Files mount covers DATA_DIR '$dataDir'. The app stores its Chroma/SQLite data there; add or correct the persistent mount before deploying."
+    throw "No Azure Files mount covers DATA_DIR '$dataDir'. The app stores uploads and SQLite data there; add or correct the persistent mount before deploying."
 }
 
 $loginServer = & az acr show --name $AcrName --query loginServer --output tsv

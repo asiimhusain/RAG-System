@@ -31,7 +31,7 @@ if (architectureDialog && architectureSvg && architectureTab && closeArchitectur
         { id: 'fastapi-content-api', label: 'FastAPI content API', x: 300, y: 430, side: 'right', color: 'blue' },
         { id: 'content-extraction', label: 'Extract / OCR / chunk', x: 535, y: 430, side: 'right', color: 'teal' },
         { id: 'embeddings', label: 'Jina or optional local embeddings', x: 800, y: 430, side: 'right', color: 'cyan' },
-        { id: 'chromadb', label: 'ChromaDB (local by default or cloud)', x: 1035, y: 430, side: 'right', color: 'gold' },
+        { id: 'pinecone', label: 'Pinecone vector database', x: 1035, y: 430, side: 'right', color: 'gold' },
         { id: 'sqlite-history-memory', label: 'SQLite history, catalog, memory, feedback + jobs', x: 1300, y: 510, side: 'left', color: 'gold' }
     ];
 
@@ -43,8 +43,8 @@ if (architectureDialog && architectureSvg && architectureTab && closeArchitectur
         ['temporary-chat-attachments', 'query-planner'],
         ['query-planner', 'architecture-router'],
         ['architecture-router', 'hybrid-search'],
-        ['hybrid-search', 'chromadb'],
-        ['chromadb', 'reranker'],
+        ['hybrid-search', 'pinecone'],
+        ['pinecone', 'reranker'],
         ['reranker', 'llm-provider'],
         ['architecture-router', 'local-rag-tools'],
         ['local-rag-tools', 'llm-provider'],
@@ -58,7 +58,7 @@ if (architectureDialog && architectureSvg && architectureTab && closeArchitectur
         ['admin-console', 'fastapi-content-api'],
         ['fastapi-content-api', 'content-extraction'],
         ['content-extraction', 'embeddings'],
-        ['embeddings', 'chromadb'],
+        ['embeddings', 'pinecone'],
         ['fastapi-query-api', 'embeddings']
     ].map(([from, to]) => ({ from, to }));
 

@@ -102,7 +102,7 @@ class QueryResponse(BaseModel):
 class StatusResponse(BaseModel):
     status: str
     document_count: int
-    chroma_mode: str
+    vector_store: str
     embedding_model: str
 
 class ChatSession(BaseModel):

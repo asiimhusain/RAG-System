@@ -69,7 +69,8 @@ async def lifespan(app: FastAPI):
                 await asyncio.to_thread(prewarm_query_stack)
                 logger.info("Query stack warm-up complete")
             except Exception as exc:
-                logger.warning("Query stack warm-up unavailable (%s); lazy initialization remains enabled",type(exc).__name__)
+                missing=getattr(exc,"name",None)
+                logger.warning("Query stack warm-up unavailable (%s%s); lazy initialization remains enabled",type(exc).__name__,f": {missing}" if missing else "")
         try:
             async with run_workers(app):
                 yield

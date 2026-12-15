@@ -1,4 +1,4 @@
-"""Advanced RAG strategies over an immutable, filter-scoped Chroma snapshot.
+"""Advanced RAG strategies over an immutable, filter-scoped Pinecone snapshot.
 
 Graph edges and tree summaries guide retrieval; only original chunks or explicitly
 computed SQL results are returned as evidence. No external tools execute here.

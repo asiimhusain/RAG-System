@@ -1,8 +1,6 @@
 import httpx
 import asyncio
 import hashlib
-import json
-import struct
 import threading
 import time
 from datetime import datetime, timezone
@@ -12,8 +10,8 @@ from collections import OrderedDict
 from typing import List, Dict, Tuple, Optional
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_chroma import Chroma
 from app.config import settings
+from app.core.pinecone_store import PineconeVectorStore
 from app.core.hybrid_retrieval import HybridIndex
 from app.core.document_processor import SCHEMA, document_identity, profile_document, embedding_input
 from app.core.document_catalog import complete_groups, groups_from_metadata, version_list, scope_metadata, scoped_identity, catalog_key
@@ -251,83 +249,23 @@ class VectorStoreManager:
         logger.info(f"Initializing embedding model: {settings.EMBEDDING_MODEL}")
         self.embeddings = LocalEmbeddings(settings.PERF_LOCAL_EMBEDDING_PATH) if settings.PERF_LOCAL_EMBEDDING_PATH else JinaEmbeddings(
             api_key=settings.JINA_API_KEY, model=settings.EMBEDDING_MODEL)
-        self.collection_name = "rag_collection_"+self.embeddings.model if settings.PERF_LOCAL_EMBEDDING_PATH else "rag_collection"
-        self.active_mode = settings.CHROMA_MODE
-        self.vector_store = self._init_vector_store(self.active_mode)
+        dimension = (self.embeddings.encoder.get_sentence_embedding_dimension()
+                     if settings.PERF_LOCAL_EMBEDDING_PATH else settings.PINECONE_DIMENSION)
+        index_name = settings.PINECONE_INDEX
+        if settings.PERF_LOCAL_EMBEDDING_PATH:
+            suffix = self.embeddings.model.removeprefix("local-")[:12]
+            index_name = f"{index_name[:31]}-{suffix}"
+        self.active_store = "pinecone"
+        self.vector_store = PineconeVectorStore(
+            api_key=settings.PINECONE_API_KEY,
+            index_name=index_name,
+            namespace=settings.PINECONE_NAMESPACE,
+            dimension=dimension,
+            cloud=settings.PINECONE_CLOUD,
+            region=settings.PINECONE_REGION,
+            create_timeout=settings.PINECONE_CREATE_TIMEOUT_SECONDS,
+        )
         self._store_lock = threading.RLock()
-        self._replica = None
-        self._read_only_failover = False
-        self._verified_digest = None
-        if settings.CHROMA_SAFE_FAILOVER:
-            self._configure_replica()
-
-    def _init_cloud_store(self):
-        import chromadb
-        if not settings.CHROMA_API_KEY or not settings.CHROMA_TENANT:
-            raise ValueError("Chroma Cloud API key or Tenant ID missing.")
-        logger.info("Attempting to connect to Chroma Cloud...")
-        chroma_client = chromadb.CloudClient(
-            api_key=settings.CHROMA_API_KEY,
-            tenant=settings.CHROMA_TENANT,
-            database=settings.CHROMA_DATABASE
-        )
-        store = Chroma(
-            client=chroma_client,
-            collection_name=getattr(self,"collection_name","rag_collection"),
-            embedding_function=self.embeddings
-        )
-        store._client.heartbeat()
-        logger.info("Successfully connected to online Chroma Cloud.")
-        return store
-
-    def _init_local_store(self):
-        logger.info("Using OFFLINE local ChromaDB for instant vector search.")
-        return Chroma(
-            collection_name=getattr(self,"collection_name","rag_collection"),
-            embedding_function=self.embeddings,
-            persist_directory=str(settings.DB_DIR)
-        )
-
-    def _init_vector_store(self, preferred_mode: str):
-        # Local and cloud stores are independent. Never silently switch to an
-        # unverified replica: it could answer with incomplete or stale data.
-        if preferred_mode == "local":
-            return self._init_local_store()
-        if preferred_mode == "cloud":
-            return self._init_cloud_store()
-        raise ValueError("Invalid Chroma storage mode")
-
-    @staticmethod
-    def _fingerprint(store):
-        """Hash every record, including vectors, before allowing replica use."""
-        count = store._collection.count()
-        hashes = []
-        for offset in range(0, count, 256):
-            rows = store.get(limit=256, offset=offset, include=["documents", "metadatas", "embeddings"])
-            ids, embeddings = rows["ids"], rows["embeddings"]
-            for i, record_id in enumerate(ids):
-                metadata = [record_id, rows["documents"][i], rows["metadatas"][i]]
-                h = hashlib.sha256(json.dumps(metadata, sort_keys=True, ensure_ascii=False).encode())
-                vector = embeddings[i]
-                h.update(struct.pack(f"<{len(vector)}f", *vector))
-                hashes.append(h.digest())
-        if len(hashes) != count or store._collection.count() != count:
-            raise RuntimeError("Collection changed during verification")
-        return hashlib.sha256(b"".join(sorted(hashes))).hexdigest()
-
-    def _configure_replica(self):
-        """Opt-in only; never upload existing records or choose an unequal replica."""
-        opposite = "cloud" if self.active_mode == "local" else "local"
-        try:
-            replica = self._init_vector_store(opposite)
-            original = self._fingerprint(self.vector_store)
-            if self._fingerprint(replica) != original:
-                logger.warning("Replica differs; safe failover disabled until collections are migrated")
-                return
-            self._replica = replica
-            self._verified_digest = original
-        except Exception:
-            logger.warning("Replica verification failed; using only the configured store")
 
     def _metadata_rows(self, where=None):
         store=self.vector_store
@@ -378,8 +316,6 @@ class VectorStoreManager:
             duplicate=self._duplicate(identity,knowledge_base_id,folder,sync_source_id)
             if duplicate:
                 return duplicate
-            if getattr(self,"_read_only_failover",False):
-                raise RuntimeError("Replica is in read-only failover mode; restore the primary before indexing")
             if sync_source_id:
                 versions=complete_groups(self._metadata_rows({"document_family":{"$eq":identity["document_family"]}}))
                 if identity["document_id"] in versions:
@@ -402,8 +338,6 @@ class VectorStoreManager:
             if not checked_duplicate:
                 duplicate=self._duplicate(identity,*scope_metadata(first),first.get("sync_source_id") or "")
                 if duplicate:return duplicate
-            if getattr(self,"_read_only_failover",False):
-                raise RuntimeError("Replica is in read-only failover mode; restore the primary before indexing")
             family=identity["document_family"]
             store=self.vector_store
             rows=self._metadata_rows({"document_family":{"$eq":family}})
@@ -454,26 +388,11 @@ class VectorStoreManager:
                 metas.append(meta)
             # A batch failure may leave records, but completeness checks hide
             # them until all chunk indexes of the version exist.
-            replica=self._replica if self._verified_digest is not None else None
-            self._verified_digest=None
             self._hybrid_snapshot=None;invalidate_knowledge()
-            def write(target):
-                for start in range(0,len(ids),256):
-                    end=start+256
-                    target._collection.upsert(ids=ids[start:end],documents=[d.page_content for d in documents[start:end]],
-                                              metadatas=metas[start:end],embeddings=vectors[start:end])
-            write(store)
-            verified=complete_groups(self._metadata_rows({"document_id":{"$eq":identity["document_id"]}}))
+            store.upsert(ids,[d.page_content for d in documents],metas,vectors)
+            verified=complete_groups(list(zip(ids,metas)))
             if identity["document_id"] not in verified:
                 raise RuntimeError("Document version is not completely indexed")
-            if replica is not None:
-                try:
-                    write(replica)
-                    digest=self._fingerprint(store)
-                    if self._fingerprint(replica)==digest:self._verified_digest=digest
-                    else:logger.warning("Replica divergence detected; safe failover disabled")
-                except Exception:
-                    logger.warning("Primary version indexed; mirror unavailable, failover disabled")
             return {"document_id":identity["document_id"],"source_file":first["source_file"],"version":version,
                     "chunk_count":len(documents),"duplicate":False,"reused_embeddings":len(documents)-len(missing),
                     "new_embeddings":len(missing),"quality_status":first.get("quality_status"),
@@ -486,35 +405,16 @@ class VectorStoreManager:
             return self._index_managed_chunks(documents)
         ids = [hashlib.sha256((str(doc.metadata.get("source_file", "")) + "\0" + str(i) + "\0" + doc.page_content).encode()).hexdigest() for i, doc in enumerate(documents)]
         with self._store_lock:
-            if getattr(self, "_read_only_failover", False):
-                raise RuntimeError("Replica is in read-only failover mode; restore the primary before indexing")
             self._hybrid_snapshot = None;invalidate_knowledge()  # Rebuild after every attempted write, including partial failures.
-            replica = self._replica if self._verified_digest is not None else None
-            # Any partial write immediately invalidates the safe-failover certificate.
-            self._verified_digest = None
-            if replica is None:
-                self.vector_store.add_documents(documents, ids=ids)
-            else:
-                # Generate each embedding once so both replicas receive identical vectors.
-                texts = [doc.page_content for doc in documents]
-                metadata = [doc.metadata for doc in documents]
-                embeddings = self.embeddings.embed_documents(texts)
-                self.vector_store._collection.upsert(ids=ids, documents=texts, metadatas=metadata, embeddings=embeddings)
-                try:
-                    replica._collection.upsert(ids=ids, documents=texts, metadatas=metadata, embeddings=embeddings)
-                    digest = self._fingerprint(self.vector_store)
-                    if self._fingerprint(replica) == digest:
-                        self._verified_digest = digest
-                    else:
-                        logger.warning("Replica divergence detected; safe failover disabled")
-                except Exception:
-                    logger.warning("Primary write succeeded; mirror unavailable, failover disabled")
-            logger.info("Indexed %s chunks in %s", len(documents), self.active_mode)
+            texts = [doc.page_content for doc in documents]
+            metadata = [doc.metadata for doc in documents]
+            embeddings = self.embeddings.embed_documents(texts)
+            self.vector_store.upsert(ids,texts,metadata,embeddings)
+            logger.info("Indexed %s chunks in Pinecone", len(documents))
 
     def manage_document(self,key,category=None,delete=False):
         """Operate on the entire exact document family, including historical chunks."""
         with self._store_lock:
-            if self._read_only_failover:raise RuntimeError("Replica is read-only.")
             rows=self._metadata_rows()
             selected=[(rid,m) for rid,m in rows if catalog_key(m)==key]
             if not selected:return None
@@ -524,87 +424,35 @@ class VectorStoreManager:
                           (m.get("document_family")==family or (m.get("chunking_schema")!=SCHEMA and m.get("source_file")==first.get("source_file") and not first.get("sync_source_id")))]
             if len(selected)>5000:raise ValueError("Document family exceeds management batch limit.")
             ids=[rid for rid,_ in selected];store=self.vector_store
-            replica=self._replica if self._verified_digest is not None else None
-            self._verified_digest=None;self._hybrid_snapshot=None;invalidate_knowledge()
-            def apply(target):
-                if delete:target._collection.delete(ids=ids)
-                else:target._collection.update(ids=ids,metadatas=[{"category":category,"category_source":"manual"} for _ in ids])
-            apply(store)
-            if delete and store.get(ids=ids,include=["metadatas"])["ids"]:raise RuntimeError("Document family deletion was incomplete.")
-            if replica is not None:
-                try:
-                    apply(replica)
-                    digest=self._fingerprint(store)
-                    if self._fingerprint(replica)==digest:self._verified_digest=digest
-                except Exception:logger.warning("Knowledge change succeeded on primary; replica failover disabled")
+            self._hybrid_snapshot=None;invalidate_knowledge()
+            if delete:store.delete(ids)
+            else:store.update(ids,[{"category":category,"category_source":"manual"} for _ in ids])
             return {"affected_chunks":len(ids),"knowledge_base_id":scope_metadata(first)[0],"folder":scope_metadata(first)[1]}
 
     def clear_index(self):
         """Clear only the configured index, including historical and legacy chunks."""
         with self._store_lock:
-            if self._read_only_failover:
-                raise ValueError("The active replica is read-only. Restore the primary before clearing.")
             store=self.vector_store
-            replica=self._replica
-            if replica is not None and self._verified_digest is None:
-                raise ValueError("The configured replica is not verified. Reconcile it before clearing.")
-            if replica is not None and self._fingerprint(store)!=self._fingerprint(replica):
-                raise ValueError("The configured replica differs from the primary. Reconcile it before clearing.")
-            ids=[rid for rid,_ in self._metadata_rows()]
-            if len(ids)!=store._collection.count():
-                raise RuntimeError("Index changed while preparing reset.")
-            self._verified_digest=None
+            count=store.count()
             self._hybrid_snapshot=None
             invalidate_knowledge()
-            try:
-                for target in (store,replica):
-                    if target is None:continue
-                    for offset in range(0,len(ids),256):
-                        target._collection.delete(ids=ids[offset:offset+256])
-                    if target._collection.count()!=0:
-                        raise RuntimeError("Knowledge index was not fully cleared.")
-                if replica is not None:
-                    fingerprint=self._fingerprint(store)
-                    if self._fingerprint(replica)==fingerprint:self._verified_digest=fingerprint
-                return len(ids)
-            finally:
-                self._hybrid_snapshot=None
-                invalidate_knowledge()
+            store.clear()
+            self._hybrid_snapshot=None
+            invalidate_knowledge()
+            return count
 
     def count(self) -> int:
         started=time.monotonic()
         try:
-            value=self.vector_store._collection.count()
-            provider_observed("chroma",True,time.monotonic()-started)
+            value=self.vector_store.count()
+            provider_observed("pinecone",True,time.monotonic()-started)
             return value
         except Exception:
-            provider_observed("chroma",False,time.monotonic()-started)
+            provider_observed("pinecone",False,time.monotonic()-started)
             raise
 
     def _search_vector(self, embedding, top_k, where=None):
-        options = {"filter": where} if where else {}
-        if self._replica is None:
-            return self.vector_store.similarity_search_by_vector_with_relevance_scores(embedding, k=top_k, **options)
-        with self._store_lock:
-            try:
-                return self.vector_store.similarity_search_by_vector_with_relevance_scores(embedding, k=top_k, **options)
-            except Exception:
-                if self._replica is None or self._verified_digest is None:
-                    raise
-                try:
-                    if self._fingerprint(self._replica) != self._verified_digest:
-                        raise RuntimeError("Replica is not synchronized")
-                    results = self._replica.similarity_search_by_vector_with_relevance_scores(embedding, k=top_k, **options)
-                except Exception:
-                    self._verified_digest = None
-                    raise
-                self.vector_store, self._replica = self._replica, self.vector_store
-                self.active_mode = "cloud" if self.active_mode == "local" else "local"
-                # The failed former primary cannot be trusted until explicitly reverified.
-                self._verified_digest = None
-                self._read_only_failover = True
-                logger.warning("Switched to verified read-only replica; restore the primary before indexing")
-                return results
+        return self.vector_store.similarity_search_by_vector_with_relevance_scores(embedding, k=top_k, filter=where)
 
     def similarity_search_with_score(self, query: str, top_k: int) -> List[Tuple[Document, float]]:
         return self._search_vector(self.embeddings.embed_query(query), top_k)
@@ -625,10 +473,10 @@ class VectorStoreManager:
 
     def _snapshot_locked(self):
         store = self.vector_store
-        count = store._collection.count()
+        count = store.count()
         now = time.monotonic()
         snapshot = getattr(self, "_hybrid_snapshot", None)
-        if snapshot is None or snapshot[0] is not store or snapshot[1] != count or now - snapshot[2] >= settings.HYBRID_INDEX_TTL_SECONDS:
+        if snapshot is None or snapshot[0] is not store or snapshot[1] != count:
             snapshot = (store, count, now, HybridIndex.from_store(store))
             self._hybrid_snapshot = snapshot
             self._snapshot_generation=uuid.uuid4().hex
@@ -639,7 +487,7 @@ class VectorStoreManager:
             return self._snapshot_locked()
 
     def _retrieval_key(self,query,top_k,filters,hypothetical=None):
-        if not settings.PERF_CACHE_ENABLED or self.active_mode!="local" or self._replica is not None:return None
+        if not settings.PERF_CACHE_ENABLED:return None
         with self._store_lock:
             index=self._snapshot_locked()
             if not hasattr(self,"_cache_namespace"):self._cache_namespace=uuid.uuid4().hex

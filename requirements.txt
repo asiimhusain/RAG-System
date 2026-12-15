@@ -3,8 +3,7 @@ fastapi>=0.104,<1
 uvicorn>=0.23,<1
 pydantic>=2.10,<3
 pydantic-settings>=2.5,<3
-chromadb>=1.0,<2
-langchain-chroma>=0.2,<2
+pinecone>=11,<12
 langchain-core>=0.3,<2
 httpx[socks]>=0.27,<1
 # Keep SOCKS support explicit for proxy-enabled deployments.
@@ -13,10 +12,6 @@ python-multipart>=0.0.30,<1
 pypdf>=5,<7
 python-docx>=1.1,<2
 edge-tts>=7,<8
-
-# Chroma pulls tokenizers; keep its Hugging Face dependency compatible.
-tokenizers>=0.20,<0.23
-huggingface-hub>=0.34,<1
 
 # Optional local embedding dependencies are listed in requirements-local-embeddings.txt.
 

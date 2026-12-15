@@ -4832,7 +4832,19 @@ summary:focus-visible {
 }
 
 .docs-library-card .adm-table-wrap {
-    min-height: clamp(360px, 52vh, 560px);
+    min-height: 0;
+}
+
+.docs-table-wrap {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.docs-table-wrap .adm-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-surface);
 }
 
 .docs-library-card .adm-table th {
