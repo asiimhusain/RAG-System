@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse, Response
 from app.api.routes import router, clear_knowledge_index, system_status, upload_document, upload_status, document_versions, delete_knowledge_document, ingest_website, get_sessions, delete_session, knowledge_sources, create_knowledge_source, update_knowledge_source, sync_knowledge_source, delete_knowledge_source, get_chat_history
 from app.config import settings
 from app.utils.logger import get_logger
@@ -17,6 +17,38 @@ from app.core.security import Identity, _current, limiter, audit
 from app.core.evaluation import QueryMonitoringMiddleware
 
 logger = get_logger(__name__)
+
+_QUERY_CORS_PATHS = frozenset({"/api/v1/query", "/api/v1/query/stream"})
+_QUERY_CORS_HEADERS = {"accept": "Accept", "authorization": "Authorization", "content-type": "Content-Type"}
+
+
+def _query_cors_origin_allowed(origin: str | None) -> bool:
+    if not origin or "*" in origin:
+        return False
+    allowed = {
+        value.strip()
+        for value in settings.PORTFOLIO_WIDGET_ORIGINS.split(",")
+        if value.strip() and "*" not in value
+    }
+    return origin in allowed
+
+
+def _vary(response: Response, value: str) -> None:
+    existing = [item.strip() for item in response.headers.get("Vary", "").split(",") if item.strip()]
+    if value.lower() not in {item.lower() for item in existing}:
+        existing.append(value)
+    response.headers["Vary"] = ", ".join(existing)
+
+
+def _add_query_cors_headers(response: Response, origin: str, *, preflight: bool = False, requested_headers: list[str] | None = None) -> None:
+    response.headers["Access-Control-Allow-Origin"] = origin
+    _vary(response, "Origin")
+    if preflight:
+        response.headers["Access-Control-Allow-Methods"] = "POST"
+        response.headers["Access-Control-Allow-Headers"] = ", ".join(requested_headers or [])
+        response.headers["Access-Control-Max-Age"] = "600"
+        _vary(response, "Access-Control-Request-Method")
+        _vary(response, "Access-Control-Request-Headers")
 
 _PRODUCTION_SECURITY_FLAGS = (
     "SECURITY_REQUIRE_HTTPS", "SECURITY_OFFLINE_LOCK",
@@ -151,6 +183,19 @@ def _is_loopback_request(request: Request) -> bool:
 @app.middleware("http")
 async def protect_admin_console(request: Request, call_next):
     path=request.url.path;method=request.method
+    origin=request.headers.get("origin")
+    is_query_path=path in _QUERY_CORS_PATHS
+    query_origin_allowed=is_query_path and _query_cors_origin_allowed(origin)
+    requested_method=request.headers.get("access-control-request-method", "").upper()
+    is_query_preflight=method=="OPTIONS" and is_query_path and bool(requested_method)
+    requested_headers=[]
+    allowed_preflight_headers=True
+    if is_query_preflight:
+        requested_headers=[header.strip().lower() for header in request.headers.get("access-control-request-headers", "").split(",") if header.strip()]
+        allowed_preflight_headers=all(header in _QUERY_CORS_HEADERS for header in requested_headers)
+        if allowed_preflight_headers:
+            requested_headers=[_QUERY_CORS_HEADERS[header] for header in requested_headers]
+    query_cors_post=method=="POST" and query_origin_allowed
     admin_path=path.startswith("/admin/")
     admin_api=path.startswith("/admin/api/")
     private_api=path.startswith("/api/v1/") or admin_api
@@ -159,7 +204,11 @@ async def protect_admin_console(request: Request, call_next):
     actor=Identity("public","public")
     def reject(status,detail,event,headers=None):
         audit(event,path,status,actor)
-        return JSONResponse({"detail":detail},status_code=status,headers={"Cache-Control":"no-store",**(headers or {})})
+        response_headers={"Cache-Control":"no-store",**(headers or {})}
+        response=JSONResponse({"detail":detail},status_code=status,headers=response_headers)
+        if query_cors_post:
+            _add_query_cors_headers(response,origin)
+        return response
     loopback=_is_loopback_request(request)
     ip=request.client.host if request.client else "unknown"
     # Keep remote application and Admin traffic encrypted, even if production
@@ -204,17 +253,19 @@ async def protect_admin_console(request: Request, call_next):
         return reject(403,"Upload status is only available through the Admin Console.","admin_only_denied")
     if path=="/api/v1/sessions" or path.startswith("/api/v1/sessions/"):
         return reject(403,"Chat history is only available through the Admin Console.","admin_only_denied")
+    cross_origin=(request.headers.get("sec-fetch-site")=="cross-site" or (origin and origin!=f"{request.url.scheme}://{request.url.netloc}"))
+    if (cross_origin and (private_api or (not public and method not in {"GET","HEAD","OPTIONS"}))
+        and not query_cors_post and not is_query_preflight):
+        return reject(403,"Cross-origin request denied","csrf_denied")
     if not public:
-        if method not in {"GET","HEAD","OPTIONS"}:
-            origin=request.headers.get("origin")
-            if request.headers.get("sec-fetch-site")=="cross-site" or (origin and origin!=f"{request.url.scheme}://{request.url.netloc}"):
-                return reject(403,"Cross-origin request denied","csrf_denied")
         if settings.SECURITY_RATE_LIMIT and private_api:
             category="query" if path in {"/api/v1/query","/api/v1/query/stream","/api/v1/query/stream/attachments"} else "upload" if path in {"/api/v1/upload","/api/v1/ingest-website","/admin/api/upload","/admin/api/ingest-website"} else "api"
             limit={"query":settings.SECURITY_QUERY_PER_MINUTE,"upload":settings.SECURITY_UPLOAD_PER_MINUTE,"api":settings.SECURITY_API_PER_MINUTE}[category]
             key=(ip,actor.name,actor.role,category) if actor.role=="public" else (actor.name,actor.role,category)
             wait=limiter.check(key,limit,60)
             if wait:return reject(429,"Request rate limit exceeded","rate_limited",{"Retry-After":str(wait)})
+        if is_query_preflight and (not query_origin_allowed or requested_method!="POST" or not allowed_preflight_headers):
+            return reject(403,"Cross-origin request denied","csrf_denied")
     if method in {"POST","PUT"} and private_api:
         try:length=int(request.headers.get("content-length","-1"))
         except ValueError:length=-1
@@ -223,7 +274,14 @@ async def protect_admin_console(request: Request, call_next):
         if length>limit:return reject(413,"Request exceeds size limit","size_denied")
     token=_current.set(actor)
     try:
-        response=await call_next(request)
+        if is_query_preflight:
+            response=Response(status_code=204)
+        else:
+            response=await call_next(request)
+        if is_query_preflight and response.status_code==204:
+            _add_query_cors_headers(response,origin,preflight=True,requested_headers=requested_headers)
+        elif query_cors_post:
+            _add_query_cors_headers(response,origin)
         if not public:
             response.headers["Cache-Control"]="no-store"
             if private_api:audit("request",path,response.status_code,actor)
@@ -244,6 +302,7 @@ def healthz():
     return {"status": "running"}
 
 app.include_router(router, prefix="/api/v1")
+
 class AdminLoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=1024)

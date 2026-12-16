@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     APP_PRODUCTION: bool = False
     APP_ADMIN_USERNAME: str = "admin"
     APP_ADMIN_PASSWORD: str = ""  # Local-only development default is adminpass.
+    # Exact browser origins allowed to submit chat queries cross-origin.
+    PORTFOLIO_WIDGET_ORIGINS: str = "https://www.asimhusain.me,https://asimhusain.me"
     # Opt in only when Docker publishes this container on host loopback.
     APP_DOCKER_LOOPBACK: bool = False
     APP_DOCKER_GATEWAY_IP: str = "172.17.0.1"
