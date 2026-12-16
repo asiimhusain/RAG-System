@@ -86,6 +86,24 @@ body {
     margin: 0 1px;
 }
 
+.stream-caret {
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin-left: 2px;
+    background: currentColor;
+    vertical-align: -0.12em;
+    animation: stream-caret-blink 1s steps(1, end) infinite;
+}
+
+@keyframes stream-caret-blink {
+    50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .stream-caret { animation: none; opacity: 0.75; }
+}
+
 .assistant-progress {
     display: flex;
     align-items: center;

@@ -423,9 +423,8 @@ export class ChatUI {
         let accumulatedAnswer = '';
         let sources = [];
         let queryAnalysis = null;
-        let renderTimer = null;
         let renderFrame = null;
-        let lastRenderAt = 0;
+        let isStreaming = true;
         let renderedThrough = 0;
         let committedContent = null;
         let pendingContent = null;
@@ -443,9 +442,8 @@ export class ChatUI {
             return boundary;
         };
         const render = () => {
-            if (renderTimer !== null) clearTimeout(renderTimer);
             if (renderFrame !== null) cancelAnimationFrame(renderFrame);
-            renderTimer = null;renderFrame = null;lastRenderAt=performance.now();
+            renderFrame = null;
             if (!committedContent) {
                 streamTextSpan.innerHTML = '';
                 committedContent = document.createElement('div');
@@ -460,15 +458,22 @@ export class ChatUI {
                 renderedThrough=boundary;
             }
             pendingContent.innerHTML=this.formatMarkdown(this.stripCitationMarkers(accumulatedAnswer.slice(renderedThrough)));
+            if(isStreaming){
+                const caret=document.createElement('span');
+                caret.className='stream-caret';
+                caret.setAttribute('aria-hidden','true');
+                const lastBlock=pendingContent.lastElementChild;
+                if(lastBlock&&['P','H1','H2','H3','H4','H5','H6','DIV'].includes(lastBlock.tagName))lastBlock.appendChild(caret);
+                else pendingContent.appendChild(caret);
+            }
             this.scrollToBottom(false);
         };
         const scheduleRender = () => {
-            if (renderTimer !== null || renderFrame !== null) return;
-            const interval=accumulatedAnswer.length>7000?100:50;
-            const delay=Math.max(0,interval-(performance.now()-lastRenderAt));
-            const paint=()=>{renderTimer=null;renderFrame=requestAnimationFrame(render);};
-            if(delay)renderTimer=setTimeout(paint,delay);
-            else renderFrame=requestAnimationFrame(render);
+            if(renderFrame!==null)return;
+            renderFrame=requestAnimationFrame(()=>{
+                renderFrame=null;
+                render();
+            });
         };
 
         const responseStartedAt = performance.now();
@@ -493,11 +498,12 @@ export class ChatUI {
                 (token) => {
                     // onToken
                     accumulatedAnswer += token;
-                    // Batch short answers at 20 fps and long answers at 10 fps, synced to paint.
+                    // Batch incoming chunks once per paint to keep text motion fluid without per-token DOM work.
                     scheduleRender();
                 },
                 () => {
                     // onDone
+                    isStreaming=false;
                     render();
                     const responseTimeMs = Number.isFinite(queryAnalysis?.response_time_ms)
                         ? queryAnalysis.response_time_ms
@@ -514,6 +520,7 @@ export class ChatUI {
                 },
                 (error) => {
                     // onError: flush partial text and display a safe error message.
+                    isStreaming=false;
                     render();
                     const errorText = document.createElement('div');
                     const stopped=this.generationController?.signal.aborted;
