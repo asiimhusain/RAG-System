@@ -50,7 +50,7 @@
     <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=chat-light-brand-1" rel="stylesheet">
+    <link href="/static/css/style.css?v=complete-pipeline-8" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
@@ -186,19 +186,54 @@
     <dialog id="architecture-dialog" class="architecture-dialog" aria-labelledby="architecture-title">
         <section class="architecture-window">
             <header class="architecture-window-header">
-                <div>
-                    <h2 id="architecture-title">RAG System Architecture</h2>
-                    <p>Choose Auto routing or Hybrid, Self/Corrective/Adaptive, Agentic, Graph, Multi-Hop, RAPTOR, Fusion, SQL or Temporal RAG.</p>
-                    <p>Chat attachments are processed temporarily; Admin uploads and approved websites are indexed.</p>
+                <h2 id="architecture-title">RAG System Architecture</h2>
+                <div class="architecture-window-actions">
+                    <button id="show-pipeline-view" class="architecture-view-action" type="button">How Pipeline Works</button>
+                    <button id="back-to-architecture" class="architecture-view-action" type="button" hidden>Back</button>
+                    <button id="close-architecture" type="button" aria-label="Close architecture window">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
                 </div>
-                <button id="close-architecture" type="button" aria-label="Close architecture window">
-                    <i data-lucide="x" class="w-5 h-5"></i>
-                </button>
             </header>
-            <div class="architecture-graph-frame">
-                <svg id="architecture-svg" class="architecture-svg" viewBox="0 0 1561 536"
-                    role="group" aria-label="Interactive diagram of query planning, private attachments, retrieval, evidence validation, feedback, ingestion, and storage"></svg>
+            <div id="architecture-view" class="architecture-view">
+                <div class="architecture-graph-frame">
+                    <svg id="architecture-svg" class="architecture-svg" viewBox="0 0 1561 536"
+                        role="group" aria-label="Interactive diagram of query planning, private attachments, retrieval, evidence validation, feedback, ingestion, and storage"></svg>
+                </div>
             </div>
+            <section id="pipeline-view" class="pipeline-view" aria-labelledby="architecture-title" hidden>
+                <div class="pipeline-demo-header">
+                    <div class="pipeline-demo-request">
+                        <span class="pipeline-eyebrow">EXAMPLE QUERY</span>
+                        <div class="pipeline-demo-question-line">
+                            <strong>What is the refund policy?</strong>
+                            <button id="toggle-pipeline-demo" class="pipeline-playback-toggle" type="button" aria-pressed="false" aria-label="Pause pipeline walkthrough" title="Pause pipeline walkthrough">
+                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path id="pipeline-playback-glyph" d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"></path></svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="pipeline-demo-status" role="group" aria-label="Example pipeline status">
+                        <span id="pipeline-live-indicator" class="pipeline-live-indicator" aria-hidden="true"></span>
+                        <strong id="pipeline-live-title" role="status" aria-live="polite">Full lifecycle demo</strong>
+                        <span id="pipeline-live-facts" class="pipeline-live-facts">Cycle 1 · Step 1/22</span>
+                    </div>
+                </div>
+                <p id="pipeline-live-summary" class="pipeline-demo-summary">Illustration only - Sections are split into bounded retrieval chunks. The highlighted step belongs to the assumed source-to-answer walkthrough.</p>
+
+                <div class="pipeline-workflow">
+                    <div class="pipeline-stepper-scroll" role="region" aria-label="Complete RAG pipeline; select any step to read how it works" tabindex="0">
+                        <ol id="pipeline-stepper" class="pipeline-stepper" aria-label="Indexing, query, retrieval and response steps"></ol>
+                    </div>
+
+                    <section class="pipeline-step-detail" aria-live="polite" aria-labelledby="pipeline-step-title">
+                        <span id="pipeline-step-phase" class="pipeline-eyebrow">INDEXING THE KNOWLEDGE BASE</span>
+                        <span id="pipeline-step-count" class="pipeline-step-count">STEP 1 OF 22</span>
+                        <h3 id="pipeline-step-title">A source enters the knowledge base</h3>
+                        <p id="pipeline-step-copy">An Admin submits a supported document or website URL. The demo shows the real pipeline stages without uploading real content.</p>
+                    </section>
+                </div>
+
+            </section>
         </section>
     </dialog>
 
@@ -374,7 +409,7 @@
         <div class="settings-footer"><button id="done-research-settings" type="button">Done</button></div>
     </dialog>
 
-    <script type="module" src="/static/js/components/architecture.js?v=rag-system-map-2"></script>
+    <script type="module" src="/static/js/components/architecture.js?v=complete-pipeline-8"></script>
     <script type="module" src="/static/js/components/features.js?v=rag-features-1"></script>
     <script type="module" src="/static/js/components/chat.js?v=chat-smooth-stream-1"></script>
 </body>
