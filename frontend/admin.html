@@ -50,7 +50,7 @@
     <link rel="icon" href="/static/css/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/style.css?v=asim-smooth-cursor-9" rel="stylesheet">
+    <link href="/static/css/style.css?v=admin-history-dialog-2" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
         tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: '#3b82f6' } } } }
@@ -506,6 +506,21 @@
         </div>
     </div>
 
+    <!-- Chat History Delete Confirmation Modal -->
+    <dialog id="admin-chat-history-modal" class="adm-modal adm-chat-history-modal"
+        aria-labelledby="admin-chat-history-modal-title" aria-describedby="admin-chat-history-modal-copy">
+        <form method="dialog">
+            <h2 id="admin-chat-history-modal-title">Delete chat history?</h2>
+            <p id="admin-chat-history-modal-copy"></p>
+            <div class="adm-modal-actions">
+                <button id="admin-chat-history-cancel" type="submit" value="cancel"
+                    class="adm-btn adm-btn-secondary" autofocus>Cancel</button>
+                <button id="admin-chat-history-confirm" type="submit" value="delete"
+                    class="adm-btn adm-btn-danger">Delete chat</button>
+            </div>
+        </form>
+    </dialog>
+
     <!-- Delete Document Confirmation Modal -->
     <dialog id="admin-delete-modal" class="adm-modal" aria-labelledby="admin-delete-title">
         <div class="adm-modal-head">
@@ -540,7 +555,7 @@
         </div>
     </dialog>
 
-    <script type="module" src="/static/js/components/admin.js?v=admin-pinecone-status-1"></script>
+    <script type="module" src="/static/js/components/admin.js?v=admin-history-dialog-2"></script>
 </body>
 
 </html>

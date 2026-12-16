@@ -571,20 +571,38 @@ export class AdminUI {
         const session = this.chatSessions.find(item => item.id === sessionId);
         if (!session) return;
         const title = session.title || 'Untitled chat';
-        if (!window.confirm(`Delete "${title}" and all its messages? This cannot be undone.`)) return;
+        const confirmed = await this.confirmChatHistoryDelete(
+            `Delete "${title}" and all its messages? This cannot be undone.`
+        );
+        if (!confirmed) return;
         if (button) { button.disabled = true; button.textContent = 'Deleting...'; }
         try {
             await adminRequest('chat-history/' + encodeURIComponent(sessionId), { method: 'DELETE' });
             this.chatSessions = this.chatSessions.filter(item => item.id !== sessionId);
             this.renderChatHistory();
-            this.message(`Deleted chat "${title}".`);
             this.logActivity(`Deleted chat history: ${title}`);
         } catch (error) {
             if (error.status === 401) { this.showLogin(true); return; }
-            this.message(error.message || 'Could not delete chat history.', true);
+            this.message(error.message || 'Could not delete chat history. Please try again.', true);
         } finally {
             if (button?.isConnected) { button.disabled = false; button.textContent = 'Delete'; }
         }
+    }
+
+    confirmChatHistoryDelete(message) {
+        const modal = byId('admin-chat-history-modal');
+        if (!modal) return Promise.resolve(window.confirm(message));
+        byId('admin-chat-history-modal-copy').textContent = message;
+        const cancel = byId('admin-chat-history-cancel');
+        modal.returnValue = '';
+
+        return new Promise(resolve => {
+            modal.addEventListener('close', () => {
+                resolve(modal.returnValue === 'delete');
+            }, { once: true });
+            modal.showModal();
+            cancel.focus();
+        });
     }
 
     async refreshStatus() {

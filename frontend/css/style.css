@@ -999,6 +999,15 @@ summary:focus-visible {
     color: #a7d934;
 }
 
+html:not(.dark) .active-chat-title,
+html:not(.dark) .chat-landing-credit {
+    color: #111827;
+}
+
+html:not(.dark) .chat-landing-credit:hover {
+    color: #020617;
+}
+
 .chat-brand-byline {
     white-space: nowrap;
     color: var(--text-muted);
@@ -3419,6 +3428,30 @@ summary:focus-visible {
 .adm-modal::backdrop {
     background: rgba(0, 0, 0, .55);
     backdrop-filter: blur(3px);
+}
+
+.adm-chat-history-modal {
+    width: min(92vw, 360px);
+    padding: 18px;
+}
+
+#admin-chat-history-modal [hidden] { display: none !important; }
+
+.adm-chat-history-modal form { margin: 0; }
+
+.adm-chat-history-modal h2 {
+    margin: 0;
+    color: var(--text-main);
+    font-size: 16px;
+    font-weight: 650;
+}
+
+.adm-chat-history-modal p {
+    margin: 7px 0 0;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 .adm-modal-head {
