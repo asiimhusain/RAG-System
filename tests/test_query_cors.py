@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.responses import StreamingResponse
@@ -95,12 +96,32 @@ class QueryCorsTests(unittest.TestCase):
         self.assertEqual(other_api.status_code, 403)
         self.assertNotIn("access-control-allow-origin", other_api.headers)
 
-        cross_origin_read = self.client.get(
+        status_store = SimpleNamespace(
+            count=lambda: 65,
+            active_store="pinecone",
+            embeddings=SimpleNamespace(model="test-embedding"),
+        )
+        with patch.object(routes, "get_vector_store", return_value=status_store):
+            cross_origin_read = self.client.get(
+                "/api/v1/status",
+                headers={"Origin": "https://www.asimhusain.me", "Sec-Fetch-Site": "cross-site"},
+            )
+        self.assertEqual(cross_origin_read.status_code, 200)
+        self.assertEqual(cross_origin_read.headers["access-control-allow-origin"], "https://www.asimhusain.me")
+
+        unapproved_status_read = self.client.get(
             "/api/v1/status",
+            headers={"Origin": "https://unapproved.example", "Sec-Fetch-Site": "cross-site"},
+        )
+        self.assertEqual(unapproved_status_read.status_code, 403)
+        self.assertNotIn("access-control-allow-origin", unapproved_status_read.headers)
+
+        other_api_read = self.client.get(
+            "/api/v1/sessions",
             headers={"Origin": "https://www.asimhusain.me", "Sec-Fetch-Site": "cross-site"},
         )
-        self.assertEqual(cross_origin_read.status_code, 403)
-        self.assertNotIn("access-control-allow-origin", cross_origin_read.headers)
+        self.assertEqual(other_api_read.status_code, 403)
+        self.assertNotIn("access-control-allow-origin", other_api_read.headers)
 
     def test_stream_post_returns_sse_with_cors_headers(self):
         async def fake_stream(_request):
@@ -127,6 +148,19 @@ class QueryCorsTests(unittest.TestCase):
             "PORTFOLIO_WIDGET_ORIGINS",
             PRODUCTION_ORIGINS + ",http://127.0.0.1:5500",
         ):
+            status_store = SimpleNamespace(
+                count=lambda: 65,
+                active_store="pinecone",
+                embeddings=SimpleNamespace(model="test-embedding"),
+            )
+            with patch.object(routes, "get_vector_store", return_value=status_store):
+                local_status = self.client.get(
+                    "/api/v1/status",
+                    headers={"Origin": "http://127.0.0.1:5500", "Sec-Fetch-Site": "cross-site"},
+                )
+            self.assertEqual(local_status.status_code, 200)
+            self.assertEqual(local_status.headers["access-control-allow-origin"], "http://127.0.0.1:5500")
+
             allowed = self.client.post(
                 "/api/v1/query",
                 json={},

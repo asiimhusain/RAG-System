@@ -196,6 +196,7 @@ async def protect_admin_console(request: Request, call_next):
         if allowed_preflight_headers:
             requested_headers=[_QUERY_CORS_HEADERS[header] for header in requested_headers]
     query_cors_post=method=="POST" and query_origin_allowed
+    query_status_get=method=="GET" and path=="/api/v1/status" and _query_cors_origin_allowed(origin)
     admin_path=path.startswith("/admin/")
     admin_api=path.startswith("/admin/api/")
     private_api=path.startswith("/api/v1/") or admin_api
@@ -206,7 +207,7 @@ async def protect_admin_console(request: Request, call_next):
         audit(event,path,status,actor)
         response_headers={"Cache-Control":"no-store",**(headers or {})}
         response=JSONResponse({"detail":detail},status_code=status,headers=response_headers)
-        if query_cors_post:
+        if query_cors_post or query_status_get:
             _add_query_cors_headers(response,origin)
         return response
     loopback=_is_loopback_request(request)
@@ -255,7 +256,7 @@ async def protect_admin_console(request: Request, call_next):
         return reject(403,"Chat history is only available through the Admin Console.","admin_only_denied")
     cross_origin=(request.headers.get("sec-fetch-site")=="cross-site" or (origin and origin!=f"{request.url.scheme}://{request.url.netloc}"))
     if (cross_origin and (private_api or (not public and method not in {"GET","HEAD","OPTIONS"}))
-        and not query_cors_post and not is_query_preflight):
+        and not query_cors_post and not query_status_get and not is_query_preflight):
         return reject(403,"Cross-origin request denied","csrf_denied")
     if not public:
         if settings.SECURITY_RATE_LIMIT and private_api:
@@ -280,7 +281,7 @@ async def protect_admin_console(request: Request, call_next):
             response=await call_next(request)
         if is_query_preflight and response.status_code==204:
             _add_query_cors_headers(response,origin,preflight=True,requested_headers=requested_headers)
-        elif query_cors_post:
+        elif query_cors_post or query_status_get:
             _add_query_cors_headers(response,origin)
         if not public:
             response.headers["Cache-Control"]="no-store"
