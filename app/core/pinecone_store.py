@@ -94,6 +94,9 @@ class PineconeVectorStore:
         with self._cache_lock:
             self._ids_cache = None
 
+    def invalidate_listing(self):
+        self._invalidate_ids()
+
     def _all_ids(self) -> list[str]:
         now = time.monotonic()
         with self._cache_lock:

@@ -6,7 +6,9 @@ import {ExperienceUI} from './experience.js?v=on-demand-models-1';
 const READ_ALOUD_SPEAKER = 'ishita_enhi_companion';
 const CHAT_ATTACHMENT_EXTENSIONS = new Set(['.jpg','.jpeg','.png','.webp','.bmp','.tif','.tiff','.pdf','.xlsx','.csv','.txt','.docx']);
 const CHAT_ATTACHMENT_MAX_FILES = 5;
-const CHAT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+const CHAT_ATTACHMENT_MAX_BYTES = Number(document.querySelector('meta[name="rag-upload-limit"]')?.content) || 20 * 1024 * 1024;
+const CHAT_ATTACHMENT_MAX_LABEL = CHAT_ATTACHMENT_MAX_BYTES === 20 * 1024 * 1024
+    ? '20 MB' : `${CHAT_ATTACHMENT_MAX_BYTES / 1_000_000} MB`;
 
 export class ChatUI {
     constructor() {
@@ -100,7 +102,7 @@ export class ChatUI {
             if(duplicate)continue;
             if(this.attachments.length>=CHAT_ATTACHMENT_MAX_FILES){skipped.push(file.name+' (up to 5 files)');continue;}
             const total=this.attachments.reduce((sum,item)=>sum+item.size,0);
-            if(!file.size||total+file.size>CHAT_ATTACHMENT_MAX_BYTES){skipped.push(file.name+' (total limit is 20 MB)');continue;}
+            if(!file.size||total+file.size>CHAT_ATTACHMENT_MAX_BYTES){skipped.push(file.name+' (total limit is '+CHAT_ATTACHMENT_MAX_LABEL+')');continue;}
             this.attachments.push(file);
         }
         if(skipped.length)Toast.show('Could not attach: '+skipped.join(', '),'error');

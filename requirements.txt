@@ -18,3 +18,4 @@ beautifulsoup4>=4.12,<5
 defusedxml>=0.7,<1
 cryptography>=42,<51
 PyMuPDF>=2.0,<3
+libsql==0.1.11

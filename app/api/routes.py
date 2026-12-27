@@ -39,6 +39,7 @@ from app.core.performance import response_cache, response_key, retrieval_cache, 
 from app.core.evaluation import EvaluationStore, benchmark, benchmark_summary, observe_answer
 from app.core.security import injection_signals, filter_evidence, redact, redact_value, StreamingRedactor, audit, audit_rows, provider_health, scan_file, ScanError
 from app.core.job_queue import JobQueue, QueueFull, run_job
+from app.core.serverless_state import KnowledgeBusy, knowledge_writer
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -698,6 +699,14 @@ class ClearKnowledgeRequest(BaseModel):
 
 
 def clear_knowledge_index(req:ClearKnowledgeRequest):
+    try:
+        with knowledge_writer():
+            return clear_index_under_lock(req)
+    except KnowledgeBusy as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
+def clear_index_under_lock(req):
     if req.confirmation!="CLEAR":
         raise HTTPException(400,"Type CLEAR to confirm deletion of indexed documents.")
     with _KNOWLEDGE_RESET_LOCK:
@@ -742,6 +751,14 @@ def knowledge_gaps(base_id:str|None=None):
 
 
 def manage_knowledge_document(key,category=None,delete=False):
+    try:
+        with knowledge_writer():
+            return manage_document_under_lock(key,category,delete)
+    except KnowledgeBusy as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
+def manage_document_under_lock(key,category,delete):
     import re
     if not re.fullmatch(r"(?:legacy-)?[a-f0-9]{64}",key):raise HTTPException(400,"Invalid catalog document ID.")
     store=get_vector_store()
@@ -796,10 +813,26 @@ def sync_knowledge_source(source_id:str,background_tasks:BackgroundTasks):
     with _KNOWLEDGE_RESET_LOCK:
         registry=KnowledgeRegistry()
         if not registry.source(source_id):raise HTTPException(404,"Source not found.")
-        row=registry.claim(source_id)
-        if not row:raise HTTPException(409,"Source synchronization is already running.")
-        background_tasks.add_task(sync_claimed,registry,row,get_vector_store)
+        if settings.APP_SERVERLESS:
+            if not registry.request_sync(source_id):
+                raise HTTPException(409,"Source synchronization is already queued or running.")
+            background_tasks.add_task(run_manual_sync,registry,source_id)
+        else:
+            row=registry.claim(source_id)
+            if not row:raise HTTPException(409,"Source synchronization is already running.")
+            background_tasks.add_task(sync_claimed,registry,row,get_vector_store)
         return {"id":source_id,"status":"running"}
+
+
+def run_manual_sync(registry,source_id):
+    try:
+        with knowledge_writer():
+            row = registry.claim(source_id, include_scheduled=False)
+            if row is not None:
+                sync_claimed(registry,row,get_vector_store)
+    except KnowledgeBusy:
+        # The scheduler will pick up the queued request.
+        return
 
 
 @router.delete("/knowledge/sources/{source_id}")
@@ -1011,6 +1044,8 @@ async def text_to_speech(req: TTSRequest):
     raise HTTPException(status_code=500, detail="Failed to synthesize speech audio")
 
 def generation_failure(exc):
+    if isinstance(exc, KnowledgeBusy):
+        return 503, "The knowledge index is being updated. Please retry shortly."
     """Return actionable, sanitized errors without exposing provider bodies or keys."""
     if isinstance(exc, ImportError) and "socksio" in str(exc).lower():
         return 503, "Python SOCKS proxy support is missing. Install the project requirements in the Python environment running the server, then restart it."

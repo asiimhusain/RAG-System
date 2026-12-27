@@ -78,6 +78,8 @@ python -m app.main
 
 The first page is served while retrieval, generation and chat history warm up in the background. A document query submitted during warm-up may wait for retrieval to finish. For automatic reload during development, run `python -m uvicorn app.main:app --reload`.
 
+To host both the frontend and FastAPI on Vercel from source, see [Vercel deployment](VERCEL.md).
+
 Open <http://127.0.0.1:8000>. The main pages are Chat (`/`), Knowledge Base (`/documents`), and Admin (`/admin`). The FastAPI schema is available at `/docs`.
 
 When running the Docker image locally, `.env` must set `APP_DOCKER_LOOPBACK=true`. Publish only on host loopback so the app recognizes requests forwarded through Docker's bridge:

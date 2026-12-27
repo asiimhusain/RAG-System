@@ -5,6 +5,8 @@ import threading
 import time
 from contextlib import contextmanager
 from app.config import settings
+from app.core.database import connect
+from app.core.serverless_state import KnowledgeBusy, knowledge_writer
 from app.core.security_crypto import seal_payload, unseal_payload
 
 class QueueFull(RuntimeError):pass
@@ -19,7 +21,7 @@ class JobQueue:
             con.execute("CREATE INDEX IF NOT EXISTS upload_jobs_state ON upload_jobs(state,created)")
     @contextmanager
     def connect(self):
-        con=sqlite3.connect(self.path,timeout=10)
+        con=connect(self.path,timeout=10)
         con.row_factory=sqlite3.Row
         try:
             with con:yield con
@@ -48,6 +50,10 @@ class JobQueue:
     def recover(self):
         # Called once at startup; deployment is single-process, not multi-worker.
         with self.connect() as con:con.execute("UPDATE upload_jobs SET state='queued',updated=? WHERE state='indexing'",(time.time(),))
+    def recover_expired(self):
+        with self.connect() as con:
+            con.execute("UPDATE upload_jobs SET state='queued',updated=? WHERE state='indexing' AND updated<?",
+                        (time.time(), time.time() - 600))
     def status(self,job):
         with self.connect() as con:row=con.execute("SELECT state,result FROM upload_jobs WHERE id=?",(job,)).fetchone()
         return {"status":row["state"],**json.loads(row["result"] or "{}")} if row else None
@@ -56,6 +62,13 @@ class JobQueue:
         return {r[0]:r[1] for r in rows}
 
 def run_job(queue,handler,job=None):
+    try:
+        with knowledge_writer():
+            return run_claimed_job(queue, handler, job)
+    except KnowledgeBusy:
+        return False
+
+def run_claimed_job(queue,handler,job=None):
     claimed=queue.claim(job)
     if claimed is None:return False
     key,payload=claimed

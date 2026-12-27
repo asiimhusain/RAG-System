@@ -11,6 +11,7 @@ from typing import List, Dict, Tuple, Optional
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from app.config import settings
+from app.core.serverless_state import KnowledgeBusy, knowledge_revision
 from app.core.pinecone_store import PineconeVectorStore
 from app.core.hybrid_retrieval import HybridIndex
 from app.core.document_processor import SCHEMA, document_identity, profile_document, embedding_input
@@ -479,11 +480,22 @@ class VectorStoreManager:
 
     def _snapshot_locked(self):
         store = self.vector_store
+        revision = None
+        snapshot = getattr(self, "_hybrid_snapshot", None)
+        if settings.APP_SERVERLESS:
+            revision, active = knowledge_revision()
+            if active:
+                raise KnowledgeBusy("The knowledge index is being updated.")
+            if revision != getattr(self, "_knowledge_revision", None):
+                snapshot = None
+                store.invalidate_listing()
         count = store.count()
         now = time.monotonic()
-        snapshot = getattr(self, "_hybrid_snapshot", None)
         if snapshot is None or snapshot[0] is not store or snapshot[1] != count:
             snapshot = (store, count, now, HybridIndex.from_store(store))
+            if settings.APP_SERVERLESS and knowledge_revision() != (revision, False):
+                raise KnowledgeBusy("The knowledge index changed during retrieval.")
+            self._knowledge_revision = revision
             self._hybrid_snapshot = snapshot
             self._snapshot_generation=uuid.uuid4().hex
         return snapshot[3]

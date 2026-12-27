@@ -187,6 +187,11 @@ class Settings(BaseSettings):
     RETRIEVAL_CONTEXT_CHARS: int = Field(default=1200, ge=500, le=8000)
     RETRIEVAL_MMR_DIVERSITY: float = Field(default=0.25, ge=0, le=0.9)
     
+    APP_SERVERLESS: bool = os.getenv("VERCEL") == "1"
+    TURSO_DATABASE_URL: str = ""
+    TURSO_AUTH_TOKEN: str = ""
+    CRON_SECRET: str = ""
+
     # Directories (Auto-detects Azure App Service persistent storage /home/data or local data/)
     BASE_DIR: Path = Path(__file__).resolve().parent.parent
     DATA_DIR: Path = Path(os.getenv("DATA_DIR", "/home/data")) if os.getenv("WEBSITE_SITE_NAME") else BASE_DIR / "data"
@@ -197,6 +202,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def resolve_paths(self):
+        if self.APP_SERVERLESS:
+            from tempfile import gettempdir
+
+            self.DATA_DIR = Path(gettempdir()) / "rag-pipeline"
+            self.APP_PRODUCTION = True
+            self.PERF_PERSISTENT_JOBS = True
+            # Leave room for multipart metadata within Vercel's default 4.5 MB cap.
+            self.MAX_UPLOAD_BYTES = min(self.MAX_UPLOAD_BYTES, 4_000_000)
         if "UPLOAD_DIR" not in self.model_fields_set:
             self.UPLOAD_DIR = self.DATA_DIR / "uploads"
         if "DB_DIR" not in self.model_fields_set:
@@ -209,7 +222,8 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-# Ensure directories exist
-settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-settings.DB_DIR.mkdir(parents=True, exist_ok=True)
+# Scripts also import settings without running the ASGI lifespan.
+if not settings.APP_SERVERLESS:
+    settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    settings.DB_DIR.mkdir(parents=True, exist_ok=True)
 
