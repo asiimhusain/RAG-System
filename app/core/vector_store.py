@@ -489,8 +489,13 @@ class VectorStoreManager:
             if revision != getattr(self, "_knowledge_revision", None):
                 snapshot = None
                 store.invalidate_listing()
-        count = store.count()
         now = time.monotonic()
+        if (settings.APP_SERVERLESS and snapshot is not None and snapshot[0] is store
+                and now - snapshot[2] < settings.PERF_CACHE_TTL_SECONDS):
+            # App-managed writes change the shared revision. Periodic count checks
+            # still catch count changes made directly in Pinecone.
+            return snapshot[3]
+        count = store.count()
         if snapshot is None or snapshot[0] is not store or snapshot[1] != count:
             snapshot = (store, count, now, HybridIndex.from_store(store))
             if settings.APP_SERVERLESS and knowledge_revision() != (revision, False):
@@ -498,6 +503,9 @@ class VectorStoreManager:
             self._knowledge_revision = revision
             self._hybrid_snapshot = snapshot
             self._snapshot_generation=uuid.uuid4().hex
+        elif settings.APP_SERVERLESS:
+            snapshot = (store, count, now, snapshot[3])
+            self._hybrid_snapshot = snapshot
         return snapshot[3]
 
     def architecture_snapshot(self):

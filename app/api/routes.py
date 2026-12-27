@@ -1175,6 +1175,7 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
         await run_in_threadpool(chat_history.create_session, session_id, title)
         
     history = await conversation_context(chat_history,req,session_id)
+    context_ready_at = time.perf_counter()
     
     prepared=None
     if not req.progress and uploaded_files is None:
@@ -1204,6 +1205,18 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
                 plan,top_docs,analysis=await prepare_query(req,history,processed_attachments)
                 yield "data: "+json.dumps({"type":"progress","stage":"generation","message":"Writing your answer" if req.research_mode=="fast" else "Evidence ready; generating and checking the answer","sources":len(top_docs)})+"\n\n"
             else:plan,top_docs,analysis=prepared
+            retrieval_ready_at = time.perf_counter()
+
+            def log_first_token():
+                now = time.perf_counter()
+                logger.info(
+                    "Query first token mode=%s context_ms=%.0f retrieval_ms=%.0f generation_ms=%.0f total_ms=%.0f",
+                    req.research_mode,
+                    (context_ready_at - request_started_at) * 1000,
+                    (retrieval_ready_at - context_ready_at) * 1000,
+                    (now - retrieval_ready_at) * 1000,
+                    (now - request_started_at) * 1000,
+                )
             analysis["experience"]=experience_metadata(req,feedback_preferences)
             if processed_attachments is not None:
                 analysis["experience"]["attachments"]=[{"name":item["name"],"media_type":item["media_type"],"warnings":item["warnings"]} for item in processed_attachments]
@@ -1230,6 +1243,8 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
             if direct is not None:
                 full_answer = direct
                 for offset in range(0,len(direct),4000):
+                    if offset == 0:
+                        log_first_token()
                     yield f"data: {json.dumps({'type': 'token', 'content': direct[offset:offset+4000]})}\n\n"
             else:
                 full_answer = ""
@@ -1240,11 +1255,15 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
                 async for chunk in tokens:
                     safe_chunk=redactor.feed(chunk) if redactor else chunk
                     if safe_chunk:
+                        if not full_answer:
+                            log_first_token()
                         full_answer+=safe_chunk
                         yield f"data: {json.dumps({'type': 'token', 'content': safe_chunk})}\n\n"
                 if redactor:
                     safe_chunk=redactor.finish()
                     if safe_chunk:
+                        if not full_answer:
+                            log_first_token()
                         full_answer+=safe_chunk
                         yield f"data: {json.dumps({'type':'token','content':safe_chunk})}\n\n"
 
