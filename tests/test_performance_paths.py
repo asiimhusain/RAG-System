@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.api import routes
 from app.config import settings
 from app.core.hybrid_retrieval import HybridIndex
+from app.core.job_queue import JobQueue
 from app.core.pinecone_store import PineconeVectorStore
 from app.main import app
 
@@ -18,6 +21,34 @@ def local_client():
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_page_is_available_during_upload_queue_recovery(self):
+        started, release, finished = Event(), Event(), Event()
+
+        def recover():
+            started.set()
+            release.wait(5)
+            finished.set()
+
+        with (
+            TemporaryDirectory() as data,
+            patch.multiple(settings, DB_DIR=Path(data), PERF_PREWARM_QUERY_STACK=False,
+                           PERF_PERSISTENT_JOBS=True, KNOWLEDGE_SYNC_ENABLED=False,
+                           SECURITY_OFFLINE_LOCK=False, APP_PRODUCTION=False),
+            patch("app.main.initialize_storage"),
+            patch.object(JobQueue, "recover", side_effect=recover) as recovery,
+            local_client() as client,
+        ):
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertIn("<title>RAG Pipeline</title>", client.get("/").text)
+                self.assertIn("<title>Knowledge Base · RAG Pipeline</title>", client.get("/documents").text)
+                self.assertIn("<title>Admin · RAG Pipeline</title>", client.get("/admin/").text)
+                self.assertFalse(finished.is_set())
+            finally:
+                release.set()
+        recovery.assert_called_once()
+        self.assertTrue(finished.is_set())
+
     def test_page_is_available_during_retrieval_warmup(self):
         started, release, finished = Event(), Event(), Event()
 

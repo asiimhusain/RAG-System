@@ -6,6 +6,11 @@ import time
 from contextlib import contextmanager
 from app.config import settings
 from app.core.security_crypto import seal_payload, unseal_payload
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+_recovery_lock = threading.Lock()
+_recovered_paths = set()
 
 class QueueFull(RuntimeError):pass
 
@@ -56,6 +61,12 @@ class JobQueue:
         return {r[0]:r[1] for r in rows}
 
 def run_job(queue,handler,job=None):
+    # The polling worker and the eager upload task share the same recovery gate.
+    # Never reset an indexing row after either path has started processing jobs.
+    with _recovery_lock:
+        if queue.path not in _recovered_paths:
+            queue.recover()
+            _recovered_paths.add(queue.path)
     claimed=queue.claim(job)
     if claimed is None:return False
     key,payload=claimed
@@ -67,14 +78,18 @@ def run_job(queue,handler,job=None):
     return True
 
 def start_queue(handler):
-    queue=JobQueue();queue.recover()
+    with _recovery_lock:
+        _recovered_paths.discard(str(settings.DB_DIR / "upload_jobs.db"))
     stop=threading.Event()
     def worker():
+        queue = None
         while not stop.is_set():
             try:
+                if queue is None:
+                    queue = JobQueue()
                 if run_job(queue,handler):continue
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Upload queue unavailable (%s); retrying", type(exc).__name__)
             stop.wait(settings.PERF_JOB_POLL_SECONDS)
     thread=threading.Thread(target=worker,name="durable-upload",daemon=True)
     thread.start()
