@@ -5,6 +5,7 @@ import json
 import math
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable, List, Optional
 
 from langchain_core.documents import Document
@@ -23,12 +24,15 @@ class PineconeVectorStore:
             raise ValueError("PINECONE_API_KEY is missing. Add it to .env or the deployment secrets.")
 
         from pinecone import Pinecone, ServerlessSpec
+        from pinecone.errors.exceptions import NotFoundError
 
         self.index_name = index_name
         self.namespace = namespace
         self.dimension = int(dimension)
         self._client = Pinecone(api_key=api_key)
-        if not self._client.indexes.exists(index_name):
+        try:
+            description = self._client.indexes.describe(index_name)
+        except NotFoundError:
             self._client.create_index(
                 name=index_name,
                 dimension=self.dimension,
@@ -37,7 +41,7 @@ class PineconeVectorStore:
                 timeout=create_timeout,
             )
 
-        description = self._client.indexes.describe(index_name)
+            description = self._client.indexes.describe(index_name)
         actual_dimension = getattr(description, "dimension", None)
         actual_metric = getattr(description, "metric", None)
         if actual_dimension != self.dimension:
@@ -48,10 +52,9 @@ class PineconeVectorStore:
         if actual_metric and actual_metric != "cosine":
             raise ValueError(f"Pinecone index '{index_name}' uses '{actual_metric}'; this app requires cosine similarity.")
 
-        self.index = self._client.index(index_name)
+        self.index = self._client.index(host=description.host)
         self._cache_lock = threading.RLock()
         self._ids_cache: Optional[tuple[float, list[str]]] = None
-        self.index.describe_index_stats()
 
     @staticmethod
     def _safe_metadata_value(value):
@@ -120,6 +123,19 @@ class PineconeVectorStore:
             response = self.index.fetch(ids=batch, namespace=self.namespace)
             result.update(response.vectors)
         return result
+
+    def snapshot_batches(self):
+        ids = self._all_ids()
+
+        def fetch(offset):
+            return self.get(ids=ids[offset:offset + self.FETCH_BATCH_SIZE])
+
+        # Preserve ID order and bound the number of in-flight requests.
+        window = self.FETCH_BATCH_SIZE * 4
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            for start in range(0, len(ids), window):
+                offsets = range(start, min(start + window, len(ids)), self.FETCH_BATCH_SIZE)
+                yield from executor.map(fetch, offsets)
 
     def _fetch_filter(self, where: dict) -> dict:
         result = {}

@@ -14,3 +14,13 @@ backups
 .env.*
 !.env.example
 *.log
+
+.venv312
+.vercel
+tests
+scripts
+frontend/vendor/inter/files/*-italic.*
+frontend/vendor/inter/files/*-100-normal.*
+frontend/vendor/inter/files/*-200-normal.*
+frontend/vendor/inter/files/*-800-normal.*
+frontend/vendor/inter/files/*-900-normal.*

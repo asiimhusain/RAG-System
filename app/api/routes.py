@@ -60,6 +60,8 @@ _TTS_AUDIO_CACHE = OrderedDict()
 _MAX_TTS_CACHE = 32
 _TTS_STREAM_CLIENT = None
 _INIT_LOCK = threading.RLock()
+_CHAT_HISTORY_LOCK = threading.Lock()
+_GENERATOR_LOCK = threading.Lock()
 _UPLOAD_JOBS = OrderedDict()
 _JOB_LOCK = threading.Lock()
 _KNOWLEDGE_RESET_LOCK = threading.RLock()
@@ -111,7 +113,7 @@ def get_retriever():
 
 def get_generator():
     global _generator
-    with _INIT_LOCK:
+    with _GENERATOR_LOCK:
         if _generator is None:
             _generator = AnswerGenerator()
         return _generator
@@ -408,7 +410,7 @@ async def prepare_query(req, history, attached_files=None):
 
 def get_chat_history():
     global _chat_history
-    with _INIT_LOCK:
+    with _CHAT_HISTORY_LOCK:
         if _chat_history is None:
             _chat_history = ChatHistoryManager()
         return _chat_history
@@ -449,8 +451,7 @@ async def verified_answer(generator,req,plan,docs,history,analysis):
     return answer
 
 
-async def conversation_context(req,session_id):
-    db=get_chat_history()
+async def conversation_context(db,req,session_id):
     if not settings.MEMORY_ENABLED:
         if req.memory_mode=="off":return MemoryContext(trace={"mode":"off"})
         return await run_in_threadpool(db.get_messages,session_id,4)
@@ -1040,23 +1041,24 @@ async def query_system(req: QueryRequest):
     """Executes the full RAG pipeline: retrieval -> reranking -> LLM generation with history."""
     logger.info("Query received")
     request_started_at = time.perf_counter()
-    feedback_preferences=apply_feedback_preferences(req)
+    feedback_preferences = await run_in_threadpool(apply_feedback_preferences, req)
     enforce_query_security(req)
     
     # Check or generate session_id
     session_title=None
     session_id = req.session_id
-    if session_id and not await run_in_threadpool(get_chat_history().session_exists, session_id):
+    db = await run_in_threadpool(get_chat_history)
+    if session_id and not await run_in_threadpool(db.session_exists, session_id):
         raise HTTPException(404, "Session not found")
     if not session_id:
         session_id = str(uuid.uuid4())
         # First message query sets the session title
         title = title_for(req.query) if settings.MEMORY_ENABLED else req.query[:40] + ("..." if len(req.query) > 40 else "")
         session_title=title
-        await run_in_threadpool(get_chat_history().create_session, session_id, title)
+        await run_in_threadpool(db.create_session, session_id, title)
         
     # Get previous conversation messages for context
-    history = await conversation_context(req,session_id)
+    history = await conversation_context(db,req,session_id)
     
     model_token=selected_model.set(req.generation_model)
     profile_token=selected_profile.set((req.research_mode,req.compare_documents))
@@ -1084,7 +1086,7 @@ async def query_system(req: QueryRequest):
         record_knowledge_gap(req,analysis,top_docs)
         observe_answer(req.query,answer,top_docs,analysis)
         # Save user message and assistant answer to SQLite
-        _,message_id=await run_in_threadpool(get_chat_history().add_turn, session_id, req.query, answer, top_docs, analysis,req.memory_mode)
+        _,message_id=await run_in_threadpool(db.add_turn, session_id, req.query, answer, top_docs, analysis,req.memory_mode)
         
         return QueryResponse(
             query=req.query,
@@ -1122,20 +1124,21 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
     """Streams the RAG pipeline response using Server-Sent Events (SSE)."""
     logger.info("Stream query received")
     request_started_at = time.perf_counter()
-    feedback_preferences=apply_feedback_preferences(req)
+    feedback_preferences = await run_in_threadpool(apply_feedback_preferences, req)
     enforce_query_security(req)
     
     session_title=None
     session_id = req.session_id
-    if session_id and not await run_in_threadpool(get_chat_history().session_exists, session_id):
+    db = await run_in_threadpool(get_chat_history)
+    if session_id and not await run_in_threadpool(db.session_exists, session_id):
         raise HTTPException(404, "Session not found")
     if not session_id:
         session_id = str(uuid.uuid4())
         title = title_for(req.query) if settings.MEMORY_ENABLED else req.query[:40] + ("..." if len(req.query) > 40 else "")
         session_title=title
-        await run_in_threadpool(get_chat_history().create_session, session_id, title)
+        await run_in_threadpool(db.create_session, session_id, title)
         
-    history = await conversation_context(req,session_id)
+    history = await conversation_context(db,req,session_id)
     
     prepared=None
     if not req.progress and uploaded_files is None:
@@ -1212,7 +1215,7 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
             analysis["response_time_ms"] = max(0, round((time.perf_counter() - request_started_at) * 1000))
             if not analysis.get("attachment_extraction"):observe_answer(req.query,full_answer,sources_dict,analysis)
             memory_mode="off" if processed_attachments is not None else req.memory_mode
-            user_message_id,message_id=await run_in_threadpool(get_chat_history().add_turn, session_id, req.query, full_answer, sources_dict, analysis,memory_mode)
+            user_message_id,message_id=await run_in_threadpool(db.add_turn, session_id, req.query, full_answer, sources_dict, analysis,memory_mode)
             yield f"data: {json.dumps({'type':'saved','message_id':message_id,'user_message_id':user_message_id,'evaluation':analysis.get('evaluation'),'response_time_ms':analysis['response_time_ms']})}\n\n"
             
             yield "data: [DONE]\n\n"

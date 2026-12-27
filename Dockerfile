@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -13,11 +14,12 @@ RUN apt-get update \
 WORKDIR /app
 
 ARG INSTALL_LOCAL_EMBEDDINGS=false
-COPY requirements.txt requirements-local-embeddings.txt ./
-RUN if [ "$INSTALL_LOCAL_EMBEDDINGS" = "true" ]; then \
-        python -m pip install --no-cache-dir -r requirements-local-embeddings.txt; \
+COPY requirements.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$INSTALL_LOCAL_EMBEDDINGS" = "true" ]; then \
+        python -m pip install -r requirements.txt 'sentence-transformers>=5,<6'; \
     else \
-        python -m pip install --no-cache-dir -r requirements.txt; \
+        python -m pip install -r requirements.txt; \
     fi
 
 RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin app \
@@ -29,7 +31,7 @@ COPY --chown=app:app frontend ./frontend
 
 RUN test -s /app/frontend/css/tailwind.generated.css \
     && test -s /app/frontend/vendor/lucide.js \
-    && test -s /app/frontend/vendor/inter/400.css
+    && test -s /app/frontend/vendor/inter/inter.css
 
 USER app
 

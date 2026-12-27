@@ -55,7 +55,7 @@ Chat attachments are extracted into temporary request context and are not embedd
 - An OpenAI-compatible generation API key and a Jina API key for the default remote generation, embedding, and reranking configuration
 - Optional tools for particular media formats, such as Tesseract or FFmpeg, when enabled in configuration
 
-The default requirements use the Jina API instead of installing a local model runtime. To use local Sentence Transformers embeddings, install `requirements-local-embeddings.txt` and set `PERF_LOCAL_EMBEDDING_PATH` to an available model directory. Local model inference can require substantial disk space and memory.
+The default requirements use the Jina API instead of installing a local model runtime. To use local Sentence Transformers embeddings, install `requirements.txt` and then run `python -m pip install 'sentence-transformers>=5,<6'` and set `PERF_LOCAL_EMBEDDING_PATH` to an available model directory. Local model inference can require substantial disk space and memory.
 
 ## Run locally
 
@@ -75,6 +75,8 @@ Start the app:
 ```powershell
 python -m app.main
 ```
+
+Chat can open while the retrieval stack warms in the background. For development with auto-reload, use `python -m uvicorn app.main:app --reload`. See [the performance report](PERFORMANCE.md) for the benchmark and Azure rollout checks.
 
 Open <http://127.0.0.1:8000>. The main pages are Chat (`/`), Knowledge Base (`/documents`), and Admin (`/admin`). The FastAPI schema is available at `/docs`.
 

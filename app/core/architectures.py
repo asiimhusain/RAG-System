@@ -11,7 +11,10 @@ from datetime import date
 import json
 import math
 import re
-import numpy as np
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 from app.config import settings
 from app.core.hybrid_retrieval import Candidate, terms, expand_query, unit
 from app.core.query_processor import extract_entities
@@ -119,6 +122,8 @@ def summary_text(nodes):
 
 
 def raptor_tree(records):
+    import numpy as np
+
     """Recursively cluster by centroid similarity (bounded fanout), then summarize."""
     if not records:return []
     nodes=[SummaryNode(r.id,r.doc.page_content[:350],r.vector,(r,),0) for r in records]
@@ -143,6 +148,8 @@ def raptor_tree(records):
 
 
 def raptor_candidates(query,records,vector,k):
+    import numpy as np
+
     nodes=raptor_tree(records);q=meaningful(query);v=unit(vector)
     ranked=sorted(nodes,key=lambda n:(-(.65*float(np.dot(v,n.vector))+.35*len(q.intersection(terms(n.summary)))/max(1,len(q))),-n.depth,n.id))
     chosen=[];seen=set()
@@ -201,6 +208,8 @@ def match_filters(record,filters):
 
 
 def temporal_candidates(index,query,filters,k,vector):
+    import numpy as np
+
     mode,lo,hi=temporal_window(query)
     explicit=any(key in {"document_id","document_version"} for key,_,_ in filters)
     historical=mode in {"as_of","range","timeline"} or explicit

@@ -1,11 +1,15 @@
 """Local hybrid retrieval primitives layered over the Pinecone vector index."""
+from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 import math
 import re
 import unicodedata
 
-import numpy as np
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 from langchain_core.documents import Document
 from app.core.document_catalog import visible_ids, metadata_matches
 
@@ -80,6 +84,8 @@ def retrieval_limits(query, top_k, top_n, base_k, base_n):
 
 
 def unit(vector):
+    import numpy as np
+
     array = np.asarray(vector, dtype=np.float32)
     norm = np.linalg.norm(array)
     return array / norm if norm else array
@@ -126,8 +132,12 @@ class HybridIndex:
     def from_store(cls, store):
         count = store.count()
         records = []
-        for offset in range(0, count, 256):
-            batch = store.get(limit=256, offset=offset, include=["documents", "metadatas", "embeddings"])
+        if hasattr(store, "snapshot_batches"):
+            batches = store.snapshot_batches()
+        else:
+            batches = (store.get(limit=256, offset=offset, include=["documents", "metadatas", "embeddings"])
+                       for offset in range(0, count, 256))
+        for batch in batches:
             for i, record_id in enumerate(batch["ids"]):
                 records.append(Record(record_id, Document(id=record_id, page_content=batch["documents"][i], metadata=batch["metadatas"][i] or {}), batch["embeddings"][i]))
         if count != len(records) or count != store.count():
@@ -157,6 +167,8 @@ class HybridIndex:
 
     @staticmethod
     def pooled(query_vector, records, k, group_key):
+        import numpy as np
+
         groups = defaultdict(list)
         for record in records:
             key = group_key(record)
@@ -174,6 +186,8 @@ class HybridIndex:
         return [rid for _, rid in sorted(ranked, key=lambda x: (-x[0], x[1]))[:k]]
 
     def search(self, query, vector, dense, k, filters=()):
+        import numpy as np
+
         eligible = self.eligible(filters)
         allowed = {r.id for r in eligible}
         dense_ids = []
@@ -239,6 +253,8 @@ def merge_chunks(records):
 
 
 def mmr(candidates, n, diversity=.25):
+    import numpy as np
+
     remaining = list(candidates)
     chosen = []
     while remaining and len(chosen) < n:
