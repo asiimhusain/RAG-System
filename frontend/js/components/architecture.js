@@ -20,12 +20,9 @@ const pipelineStepCopy = document.getElementById('pipeline-step-copy');
 const pipelineStepCount = document.getElementById('pipeline-step-count');
 const pipelineStepper = document.getElementById('pipeline-stepper');
 
-export function setupArchitecture() {
-    if (!(architectureDialog && architectureSvg && architectureTab && closeArchitectureButton
-        && architectureView && pipelineView && showPipelineButton && backToArchitectureButton && togglePipelineDemoButton
-        && pipelinePlaybackGlyph && pipelineStepper && pipelineStepPhase && pipelineStepTitle && pipelineStepCopy && pipelineStepCount)) {
-        return;
-    }
+if (architectureDialog && architectureSvg && architectureTab && closeArchitectureButton
+    && architectureView && pipelineView && showPipelineButton && backToArchitectureButton && togglePipelineDemoButton
+    && pipelinePlaybackGlyph && pipelineStepper && pipelineStepPhase && pipelineStepTitle && pipelineStepCopy && pipelineStepCount) {
     const colors = {
         blue: '#0a96dc',
         cyan: '#4db6e8',
@@ -504,6 +501,7 @@ export function setupArchitecture() {
         }, 340);
     }
 
+    architectureTab.addEventListener('click', openArchitecture);
     closeArchitectureButton.addEventListener('click', closeArchitecture);
     architectureDialog.addEventListener('cancel', (event) => {
         event.preventDefault();
@@ -532,5 +530,5 @@ export function setupArchitecture() {
         if (event.target === architectureDialog) closeArchitecture();
     });
 
-    return openArchitecture;
+    renderGraph();
 }

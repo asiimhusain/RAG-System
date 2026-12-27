@@ -11,7 +11,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from statistics import mean
 from app.config import settings
-from app.core.database import connect
 from app.core.grounding import concepts, CITATION, normalized
 from app.utils.logger import get_logger
 from app.core.security import provider_observed
@@ -188,7 +187,7 @@ class EvaluationStore:
               CREATE INDEX IF NOT EXISTS query_metrics_created ON query_metrics(created);""")
     @contextmanager
     def connect(self):
-        con=connect(self.path,timeout=3)
+        con=sqlite3.connect(self.path,timeout=3)
         con.row_factory=sqlite3.Row
         try:
             with con:yield con

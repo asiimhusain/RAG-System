@@ -1,14 +1,13 @@
 import ApiService from '../services/api.js?v=chat-attachments-1';
 import { Toast, ThemeManager } from './utils.js';
-import {ExperienceUI} from './experience.js?v=on-demand-models-1';
+import VoiceAssistant from './voice_assistant.js?v=voice-interruption-1';
+import {ExperienceUI} from './experience.js?v=chat-attachments-1';
 
 // Use a distinct Sarvam persona from the Simran voice used by Voice Assistant.
 const READ_ALOUD_SPEAKER = 'ishita_enhi_companion';
 const CHAT_ATTACHMENT_EXTENSIONS = new Set(['.jpg','.jpeg','.png','.webp','.bmp','.tif','.tiff','.pdf','.xlsx','.csv','.txt','.docx']);
 const CHAT_ATTACHMENT_MAX_FILES = 5;
-const CHAT_ATTACHMENT_MAX_BYTES = Number(document.querySelector('meta[name="rag-upload-limit"]')?.content) || 20 * 1024 * 1024;
-const CHAT_ATTACHMENT_MAX_LABEL = CHAT_ATTACHMENT_MAX_BYTES === 20 * 1024 * 1024
-    ? '20 MB' : `${CHAT_ATTACHMENT_MAX_BYTES / 1_000_000} MB`;
+const CHAT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
 
 export class ChatUI {
     constructor() {
@@ -58,7 +57,7 @@ export class ChatUI {
         this.bindAttachments();
         this.initVoiceControls();
         this.experience=new ExperienceUI(this);
-        this.initArchitecture();
+        this._initVoiceAssistant();
         this.updateSendButtonState();
 
     }
@@ -102,7 +101,7 @@ export class ChatUI {
             if(duplicate)continue;
             if(this.attachments.length>=CHAT_ATTACHMENT_MAX_FILES){skipped.push(file.name+' (up to 5 files)');continue;}
             const total=this.attachments.reduce((sum,item)=>sum+item.size,0);
-            if(!file.size||total+file.size>CHAT_ATTACHMENT_MAX_BYTES){skipped.push(file.name+' (total limit is '+CHAT_ATTACHMENT_MAX_LABEL+')');continue;}
+            if(!file.size||total+file.size>CHAT_ATTACHMENT_MAX_BYTES){skipped.push(file.name+' (total limit is 20 MB)');continue;}
             this.attachments.push(file);
         }
         if(skipped.length)Toast.show('Could not attach: '+skipped.join(', '),'error');
@@ -286,53 +285,14 @@ export class ChatUI {
 
     initVoiceControls() {
         this.voiceAssistantBtn = document.getElementById('voice-assistant-btn');
-        this.voiceAssistantBtn?.addEventListener('click', async () => {
-            if (this.voiceAssistantLoading) return;
+        this.voiceAssistantBtn?.addEventListener('click', () => {
             if (this.isDictationActive) this.stopDictation();
-            if (this.voiceAssistant?.active) {
-                this.voiceAssistant.stop();
-                return;
-            }
-            if (!this.voiceAssistant) {
-                this.voiceAssistantLoading = true;
-                try {
-                    const {default: VoiceAssistant} = await import('./voice_assistant.js?v=voice-interruption-1');
-                    this._initVoiceAssistant(VoiceAssistant);
-                } catch {
-                    Toast.show('Could not load the voice assistant. Please try again.', 'error');
-                    return;
-                } finally {
-                    this.voiceAssistantLoading = false;
-                }
-            }
-            if (this.isDictationActive) this.stopDictation();
-            this.voiceAssistant.start();
+            if (this.voiceAssistant?.active) this.voiceAssistant.stop();
+            else this.voiceAssistant?.start();
         });
     }
 
-    initArchitecture() {
-        let openArchitecture;
-        let loading = false;
-        document.getElementById('architecture-tab')?.addEventListener('click', async () => {
-            if (loading) return;
-            if (openArchitecture) {
-                openArchitecture();
-                return;
-            }
-            loading = true;
-            try {
-                const {setupArchitecture} = await import('./architecture.js?v=architecture-on-demand-1');
-                openArchitecture = setupArchitecture();
-                openArchitecture?.();
-            } catch {
-                Toast.show('Could not load the architecture diagram. Please try again.', 'error');
-            } finally {
-                loading = false;
-            }
-        });
-    }
-
-    _initVoiceAssistant(VoiceAssistant) {
+    _initVoiceAssistant() {
         this.voiceAssistant = new VoiceAssistant({
             onSessionCreated: (sessionId) => {
                 if (!this.currentSessionId) {

@@ -16,7 +16,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from app.config import settings
-from app.core.database import connect
 
 @dataclass(frozen=True)
 class Identity:
@@ -57,7 +56,7 @@ def audit(event,path="",status=0,actor=None):
     if not settings.SECURITY_AUDIT_ENABLED:return
     actor=actor or identity()
     try:
-        with closing(connect(str(settings.DB_DIR/"security_audit.db"),timeout=2)) as con, con:
+        with closing(sqlite3.connect(str(settings.DB_DIR/"security_audit.db"),timeout=2)) as con, con:
             con.execute("CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, created REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, event TEXT NOT NULL, route TEXT NOT NULL,status INTEGER NOT NULL)")
             con.execute("INSERT INTO audit(created,actor,role,event,route,status) VALUES(?,?,?,?,?,?)",(time.time(),hashlib.sha256(actor.name.encode()).hexdigest()[:16],actor.role,event,audit_path(path),status))
             con.execute("DELETE FROM audit WHERE id NOT IN (SELECT id FROM audit ORDER BY id DESC LIMIT ?)",(settings.SECURITY_AUDIT_MAX_ROWS,))
@@ -65,8 +64,8 @@ def audit(event,path="",status=0,actor=None):
 
 def audit_rows(limit=100):
     path=settings.DB_DIR/"security_audit.db"
-    if not settings.APP_SERVERLESS and not path.exists():return []
-    with closing(connect(str(path),timeout=2)) as con:
+    if not path.exists():return []
+    with closing(sqlite3.connect(str(path),timeout=2)) as con:
         con.row_factory=sqlite3.Row
         return [dict(r) for r in con.execute("SELECT * FROM audit ORDER BY id DESC LIMIT ?",(limit,))]
 

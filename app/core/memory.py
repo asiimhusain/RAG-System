@@ -121,10 +121,8 @@ async def semantic_rank(query,items,session_id,db,embedder=None,allow_remote=Tru
 
 async def build_context(db,session_id,query,mode="auto",allow_remote=True):
     import asyncio
-    if not settings.MEMORY_ENABLED or mode=="off":
-        return MemoryContext(trace={"mode":"off","recent_messages":0,"recalled_items":0,"summary_used":False,"preferences_used":0})
     state=await asyncio.to_thread(db.memory_settings)
-    if not state["enabled"]:
+    if not settings.MEMORY_ENABLED or not state["enabled"] or mode=="off":
         return MemoryContext(trace={"mode":"off","recent_messages":0,"recalled_items":0,"summary_used":False,"preferences_used":0})
     global_scope=mode=="global" or (mode=="auto" and state["cross_session"])
     recent,items,summary=await asyncio.to_thread(db.memory_snapshot,session_id,global_scope)

@@ -11,7 +11,6 @@ from typing import List, Dict, Tuple, Optional
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from app.config import settings
-from app.core.serverless_state import KnowledgeBusy, knowledge_revision
 from app.core.pinecone_store import PineconeVectorStore
 from app.core.hybrid_retrieval import HybridIndex
 from app.core.document_processor import SCHEMA, document_identity, profile_document, embedding_input
@@ -222,7 +221,7 @@ class LocalEmbeddings(Embeddings):
         if not resolved.is_dir():raise ValueError("Local embedding path must be a model directory")
         try:
             from sentence_transformers import SentenceTransformer
-        except ImportError as exc:raise RuntimeError("Install sentence-transformers>=5,<6 to use local embeddings") from exc
+        except ImportError as exc:raise RuntimeError("Install requirements-local-embeddings.txt first") from exc
         # A changed model directory gets a distinct namespace. Keep model
         # artifacts immutable rather than replacing files in place.
         manifest=[(str(f.relative_to(resolved)),f.stat().st_size,f.stat().st_mtime_ns)
@@ -245,16 +244,10 @@ class LocalEmbeddings(Embeddings):
     async def aembed_documents(self,texts,task="retrieval.passage"):return await asyncio.to_thread(self.embed_documents,texts,task)
     async def aembed_query(self,text):return await asyncio.to_thread(self.embed_query,text)
 
-
-@lru_cache(maxsize=1)
-def get_local_embeddings(path):
-    # Keep the loaded encoder across vector-client initialization retries.
-    return LocalEmbeddings(path)
-
 class VectorStoreManager:
     def __init__(self):
         logger.info(f"Initializing embedding model: {settings.EMBEDDING_MODEL}")
-        self.embeddings = get_local_embeddings(settings.PERF_LOCAL_EMBEDDING_PATH) if settings.PERF_LOCAL_EMBEDDING_PATH else JinaEmbeddings(
+        self.embeddings = LocalEmbeddings(settings.PERF_LOCAL_EMBEDDING_PATH) if settings.PERF_LOCAL_EMBEDDING_PATH else JinaEmbeddings(
             api_key=settings.JINA_API_KEY, model=settings.EMBEDDING_MODEL)
         dimension = (self.embeddings.encoder.get_sentence_embedding_dimension()
                      if settings.PERF_LOCAL_EMBEDDING_PATH else settings.PINECONE_DIMENSION)
@@ -480,32 +473,13 @@ class VectorStoreManager:
 
     def _snapshot_locked(self):
         store = self.vector_store
-        revision = None
-        snapshot = getattr(self, "_hybrid_snapshot", None)
-        if settings.APP_SERVERLESS:
-            revision, active = knowledge_revision()
-            if active:
-                raise KnowledgeBusy("The knowledge index is being updated.")
-            if revision != getattr(self, "_knowledge_revision", None):
-                snapshot = None
-                store.invalidate_listing()
-        now = time.monotonic()
-        if (settings.APP_SERVERLESS and snapshot is not None and snapshot[0] is store
-                and now - snapshot[2] < settings.PERF_CACHE_TTL_SECONDS):
-            # App-managed writes change the shared revision. Periodic count checks
-            # still catch count changes made directly in Pinecone.
-            return snapshot[3]
         count = store.count()
+        now = time.monotonic()
+        snapshot = getattr(self, "_hybrid_snapshot", None)
         if snapshot is None or snapshot[0] is not store or snapshot[1] != count:
             snapshot = (store, count, now, HybridIndex.from_store(store))
-            if settings.APP_SERVERLESS and knowledge_revision() != (revision, False):
-                raise KnowledgeBusy("The knowledge index changed during retrieval.")
-            self._knowledge_revision = revision
             self._hybrid_snapshot = snapshot
             self._snapshot_generation=uuid.uuid4().hex
-        elif settings.APP_SERVERLESS:
-            snapshot = (store, count, now, snapshot[3])
-            self._hybrid_snapshot = snapshot
         return snapshot[3]
 
     def architecture_snapshot(self):

@@ -39,7 +39,6 @@ from app.core.performance import response_cache, response_key, retrieval_cache, 
 from app.core.evaluation import EvaluationStore, benchmark, benchmark_summary, observe_answer
 from app.core.security import injection_signals, filter_evidence, redact, redact_value, StreamingRedactor, audit, audit_rows, provider_health, scan_file, ScanError
 from app.core.job_queue import JobQueue, QueueFull, run_job
-from app.core.serverless_state import KnowledgeBusy, knowledge_writer
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -61,9 +60,6 @@ _TTS_AUDIO_CACHE = OrderedDict()
 _MAX_TTS_CACHE = 32
 _TTS_STREAM_CLIENT = None
 _INIT_LOCK = threading.RLock()
-_CHAT_HISTORY_LOCK = threading.Lock()
-_GENERATOR_LOCK = threading.Lock()
-_QUERY_PROCESSOR_LOCK = threading.Lock()
 _UPLOAD_JOBS = OrderedDict()
 _JOB_LOCK = threading.Lock()
 _KNOWLEDGE_RESET_LOCK = threading.RLock()
@@ -115,14 +111,14 @@ def get_retriever():
 
 def get_generator():
     global _generator
-    with _GENERATOR_LOCK:
+    with _INIT_LOCK:
         if _generator is None:
             _generator = AnswerGenerator()
         return _generator
 
 def get_query_processor():
     global _query_processor
-    with _QUERY_PROCESSOR_LOCK:
+    with _INIT_LOCK:
         if _query_processor is None:
             _query_processor = QueryProcessor()
         return _query_processor
@@ -282,7 +278,7 @@ def rank_attachment_documents(query,attachments,limit=8):
 
 async def prepare_query(req, history, attached_files=None):
     if req.filters and req.filters.knowledge_base_id:
-        _, clean = await run_in_threadpool(validate_knowledge_scope, req.filters.knowledge_base_id, req.filters.folder or "")
+        _,clean=validate_knowledge_scope(req.filters.knowledge_base_id,req.filters.folder or "")
         if req.filters.folder is not None:req.filters.folder=clean
     filters = req.filters.conditions() if req.filters else ()
     attachment_mode=attached_files is not None
@@ -412,7 +408,7 @@ async def prepare_query(req, history, attached_files=None):
 
 def get_chat_history():
     global _chat_history
-    with _CHAT_HISTORY_LOCK:
+    with _INIT_LOCK:
         if _chat_history is None:
             _chat_history = ChatHistoryManager()
         return _chat_history
@@ -453,7 +449,8 @@ async def verified_answer(generator,req,plan,docs,history,analysis):
     return answer
 
 
-async def conversation_context(db,req,session_id):
+async def conversation_context(req,session_id):
+    db=get_chat_history()
     if not settings.MEMORY_ENABLED:
         if req.memory_mode=="off":return MemoryContext(trace={"mode":"off"})
         return await run_in_threadpool(db.get_messages,session_id,4)
@@ -699,14 +696,6 @@ class ClearKnowledgeRequest(BaseModel):
 
 
 def clear_knowledge_index(req:ClearKnowledgeRequest):
-    try:
-        with knowledge_writer():
-            return clear_index_under_lock(req)
-    except KnowledgeBusy as exc:
-        raise HTTPException(409,str(exc)) from exc
-
-
-def clear_index_under_lock(req):
     if req.confirmation!="CLEAR":
         raise HTTPException(400,"Type CLEAR to confirm deletion of indexed documents.")
     with _KNOWLEDGE_RESET_LOCK:
@@ -751,14 +740,6 @@ def knowledge_gaps(base_id:str|None=None):
 
 
 def manage_knowledge_document(key,category=None,delete=False):
-    try:
-        with knowledge_writer():
-            return manage_document_under_lock(key,category,delete)
-    except KnowledgeBusy as exc:
-        raise HTTPException(409,str(exc)) from exc
-
-
-def manage_document_under_lock(key,category,delete):
     import re
     if not re.fullmatch(r"(?:legacy-)?[a-f0-9]{64}",key):raise HTTPException(400,"Invalid catalog document ID.")
     store=get_vector_store()
@@ -813,26 +794,10 @@ def sync_knowledge_source(source_id:str,background_tasks:BackgroundTasks):
     with _KNOWLEDGE_RESET_LOCK:
         registry=KnowledgeRegistry()
         if not registry.source(source_id):raise HTTPException(404,"Source not found.")
-        if settings.APP_SERVERLESS:
-            if not registry.request_sync(source_id):
-                raise HTTPException(409,"Source synchronization is already queued or running.")
-            background_tasks.add_task(run_manual_sync,registry,source_id)
-        else:
-            row=registry.claim(source_id)
-            if not row:raise HTTPException(409,"Source synchronization is already running.")
-            background_tasks.add_task(sync_claimed,registry,row,get_vector_store)
+        row=registry.claim(source_id)
+        if not row:raise HTTPException(409,"Source synchronization is already running.")
+        background_tasks.add_task(sync_claimed,registry,row,get_vector_store)
         return {"id":source_id,"status":"running"}
-
-
-def run_manual_sync(registry,source_id):
-    try:
-        with knowledge_writer():
-            row = registry.claim(source_id, include_scheduled=False)
-            if row is not None:
-                sync_claimed(registry,row,get_vector_store)
-    except KnowledgeBusy:
-        # The scheduler will pick up the queued request.
-        return
 
 
 @router.delete("/knowledge/sources/{source_id}")
@@ -1044,8 +1009,6 @@ async def text_to_speech(req: TTSRequest):
     raise HTTPException(status_code=500, detail="Failed to synthesize speech audio")
 
 def generation_failure(exc):
-    if isinstance(exc, KnowledgeBusy):
-        return 503, "The knowledge index is being updated. Please retry shortly."
     """Return actionable, sanitized errors without exposing provider bodies or keys."""
     if isinstance(exc, ImportError) and "socksio" in str(exc).lower():
         return 503, "Python SOCKS proxy support is missing. Install the project requirements in the Python environment running the server, then restart it."
@@ -1077,24 +1040,23 @@ async def query_system(req: QueryRequest):
     """Executes the full RAG pipeline: retrieval -> reranking -> LLM generation with history."""
     logger.info("Query received")
     request_started_at = time.perf_counter()
-    feedback_preferences = await run_in_threadpool(apply_feedback_preferences, req)
+    feedback_preferences=apply_feedback_preferences(req)
     enforce_query_security(req)
     
     # Check or generate session_id
     session_title=None
     session_id = req.session_id
-    chat_history = await run_in_threadpool(get_chat_history)
-    if session_id and not await run_in_threadpool(chat_history.session_exists, session_id):
+    if session_id and not await run_in_threadpool(get_chat_history().session_exists, session_id):
         raise HTTPException(404, "Session not found")
     if not session_id:
         session_id = str(uuid.uuid4())
         # First message query sets the session title
         title = title_for(req.query) if settings.MEMORY_ENABLED else req.query[:40] + ("..." if len(req.query) > 40 else "")
         session_title=title
-        await run_in_threadpool(chat_history.create_session, session_id, title)
+        await run_in_threadpool(get_chat_history().create_session, session_id, title)
         
     # Get previous conversation messages for context
-    history = await conversation_context(chat_history,req,session_id)
+    history = await conversation_context(req,session_id)
     
     model_token=selected_model.set(req.generation_model)
     profile_token=selected_profile.set((req.research_mode,req.compare_documents))
@@ -1122,7 +1084,7 @@ async def query_system(req: QueryRequest):
         record_knowledge_gap(req,analysis,top_docs)
         observe_answer(req.query,answer,top_docs,analysis)
         # Save user message and assistant answer to SQLite
-        _,message_id=await run_in_threadpool(chat_history.add_turn, session_id, req.query, answer, top_docs, analysis,req.memory_mode)
+        _,message_id=await run_in_threadpool(get_chat_history().add_turn, session_id, req.query, answer, top_docs, analysis,req.memory_mode)
         
         return QueryResponse(
             query=req.query,
@@ -1160,22 +1122,20 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
     """Streams the RAG pipeline response using Server-Sent Events (SSE)."""
     logger.info("Stream query received")
     request_started_at = time.perf_counter()
-    feedback_preferences = await run_in_threadpool(apply_feedback_preferences, req)
+    feedback_preferences=apply_feedback_preferences(req)
     enforce_query_security(req)
     
     session_title=None
     session_id = req.session_id
-    chat_history = await run_in_threadpool(get_chat_history)
-    if session_id and not await run_in_threadpool(chat_history.session_exists, session_id):
+    if session_id and not await run_in_threadpool(get_chat_history().session_exists, session_id):
         raise HTTPException(404, "Session not found")
     if not session_id:
         session_id = str(uuid.uuid4())
         title = title_for(req.query) if settings.MEMORY_ENABLED else req.query[:40] + ("..." if len(req.query) > 40 else "")
         session_title=title
-        await run_in_threadpool(chat_history.create_session, session_id, title)
+        await run_in_threadpool(get_chat_history().create_session, session_id, title)
         
-    history = await conversation_context(chat_history,req,session_id)
-    context_ready_at = time.perf_counter()
+    history = await conversation_context(req,session_id)
     
     prepared=None
     if not req.progress and uploaded_files is None:
@@ -1205,18 +1165,6 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
                 plan,top_docs,analysis=await prepare_query(req,history,processed_attachments)
                 yield "data: "+json.dumps({"type":"progress","stage":"generation","message":"Writing your answer" if req.research_mode=="fast" else "Evidence ready; generating and checking the answer","sources":len(top_docs)})+"\n\n"
             else:plan,top_docs,analysis=prepared
-            retrieval_ready_at = time.perf_counter()
-
-            def log_first_token():
-                now = time.perf_counter()
-                logger.info(
-                    "Query first token mode=%s context_ms=%.0f retrieval_ms=%.0f generation_ms=%.0f total_ms=%.0f",
-                    req.research_mode,
-                    (context_ready_at - request_started_at) * 1000,
-                    (retrieval_ready_at - context_ready_at) * 1000,
-                    (now - retrieval_ready_at) * 1000,
-                    (now - request_started_at) * 1000,
-                )
             analysis["experience"]=experience_metadata(req,feedback_preferences)
             if processed_attachments is not None:
                 analysis["experience"]["attachments"]=[{"name":item["name"],"media_type":item["media_type"],"warnings":item["warnings"]} for item in processed_attachments]
@@ -1243,8 +1191,6 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
             if direct is not None:
                 full_answer = direct
                 for offset in range(0,len(direct),4000):
-                    if offset == 0:
-                        log_first_token()
                     yield f"data: {json.dumps({'type': 'token', 'content': direct[offset:offset+4000]})}\n\n"
             else:
                 full_answer = ""
@@ -1255,22 +1201,18 @@ async def _query_system_stream_response(req:QueryRequest,uploaded_files=None):
                 async for chunk in tokens:
                     safe_chunk=redactor.feed(chunk) if redactor else chunk
                     if safe_chunk:
-                        if not full_answer:
-                            log_first_token()
                         full_answer+=safe_chunk
                         yield f"data: {json.dumps({'type': 'token', 'content': safe_chunk})}\n\n"
                 if redactor:
                     safe_chunk=redactor.finish()
                     if safe_chunk:
-                        if not full_answer:
-                            log_first_token()
                         full_answer+=safe_chunk
                         yield f"data: {json.dumps({'type':'token','content':safe_chunk})}\n\n"
 
             analysis["response_time_ms"] = max(0, round((time.perf_counter() - request_started_at) * 1000))
             if not analysis.get("attachment_extraction"):observe_answer(req.query,full_answer,sources_dict,analysis)
             memory_mode="off" if processed_attachments is not None else req.memory_mode
-            user_message_id,message_id=await run_in_threadpool(chat_history.add_turn, session_id, req.query, full_answer, sources_dict, analysis,memory_mode)
+            user_message_id,message_id=await run_in_threadpool(get_chat_history().add_turn, session_id, req.query, full_answer, sources_dict, analysis,memory_mode)
             yield f"data: {json.dumps({'type':'saved','message_id':message_id,'user_message_id':user_message_id,'evaluation':analysis.get('evaluation'),'response_time_ms':analysis['response_time_ms']})}\n\n"
             
             yield "data: [DONE]\n\n"

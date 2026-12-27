@@ -11,7 +11,6 @@ from collections import defaultdict, Counter
 from itertools import combinations
 
 from app.config import settings
-from app.core.database import connect
 from app.core.document_catalog import scope_metadata, catalog_key
 from app.core.architectures import source_entities
 from app.core.grounding import concepts, local_conflicts
@@ -55,7 +54,7 @@ class KnowledgeRegistry:
 
     @contextmanager
     def connect(self):
-        con=connect(self.path,timeout=10)
+        con=sqlite3.connect(self.path,timeout=10)
         con.row_factory=sqlite3.Row
         con.execute("PRAGMA foreign_keys=ON")
         try:
@@ -124,7 +123,7 @@ class KnowledgeRegistry:
 
     def set_schedule(self,key,enabled,interval):
         with self.connect() as con:
-            if con.execute("UPDATE knowledge_sources SET enabled=?,interval_minutes=?,next_run=CASE WHEN status='queued' THEN next_run ELSE ? END WHERE id=?",
+            if con.execute("UPDATE knowledge_sources SET enabled=?,interval_minutes=?,next_run=? WHERE id=?",
                            (int(enabled),interval,time.time() if enabled else None,key)).rowcount!=1:raise KnowledgeError("Unknown source.")
         return self.source(key)
 
@@ -132,7 +131,7 @@ class KnowledgeRegistry:
         # Prevent scheduled synchronization from silently restoring cleared documents.
         with self.connect() as con:
             con.execute("BEGIN IMMEDIATE")
-            if con.execute("SELECT 1 FROM knowledge_sources WHERE status IN ('queued','running') LIMIT 1").fetchone():
+            if con.execute("SELECT 1 FROM knowledge_sources WHERE status='running' LIMIT 1").fetchone():
                 raise KnowledgeError("Wait for active source synchronization to finish before clearing.")
             return con.execute("UPDATE knowledge_sources SET enabled=0,next_run=NULL,document_id=NULL,checksum=NULL").rowcount
 
@@ -143,27 +142,16 @@ class KnowledgeRegistry:
             if row["status"]=="running":raise KnowledgeError("Wait for the active synchronization to finish.")
             con.execute("DELETE FROM knowledge_sources WHERE id=?",(key,))
 
-    def request_sync(self,key):
-        with self.connect() as con:
-            result = con.execute(
-                "UPDATE knowledge_sources SET status='queued',next_run=?,detail=NULL WHERE id=? AND status NOT IN ('queued','running')",
-                (time.time(),key),
-            )
-            return result.rowcount == 1
-
-    def claim(self,key=None,now=None,*,include_scheduled=True):
+    def claim(self,key=None,now=None):
         now=time.time() if now is None else now
         with self.connect() as con:
             con.execute("BEGIN IMMEDIATE")
             # A killed process must not leave sources permanently stuck.
-            if settings.APP_SERVERLESS:
-                con.execute("UPDATE knowledge_sources SET status='queued',detail='Interrupted sync',started_at=NULL,next_run=? WHERE status='running' AND started_at<?",(now,now-1800))
-            else:
-                con.execute("UPDATE knowledge_sources SET status='failed',detail='Interrupted sync',started_at=NULL WHERE status='running' AND started_at<?",(now-1800,))
+            con.execute("UPDATE knowledge_sources SET status='failed',detail='Interrupted sync',started_at=NULL WHERE status='running' AND started_at<?",(now-1800,))
             if key:
-                row=con.execute("SELECT * FROM knowledge_sources WHERE id=? AND status!='running' AND (? OR status='queued')",(key,int(include_scheduled))).fetchone()
+                row=con.execute("SELECT * FROM knowledge_sources WHERE id=? AND status!='running'",(key,)).fetchone()
             else:
-                row=con.execute("SELECT * FROM knowledge_sources WHERE (status='queued' OR (? AND enabled=1)) AND status!='running' AND next_run<=? ORDER BY next_run LIMIT 1",(int(include_scheduled),now)).fetchone()
+                row=con.execute("SELECT * FROM knowledge_sources WHERE enabled=1 AND status!='running' AND next_run<=? ORDER BY next_run LIMIT 1",(now,)).fetchone()
             if not row:return None
             con.execute("UPDATE knowledge_sources SET status='running',started_at=?,detail=NULL WHERE id=?",(now,row["id"]))
             return self.public_source(row)

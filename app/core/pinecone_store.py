@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import math
 import threading
-from concurrent.futures import ThreadPoolExecutor
 import time
 from typing import Iterable, List, Optional
 
@@ -24,15 +23,12 @@ class PineconeVectorStore:
             raise ValueError("PINECONE_API_KEY is missing. Add it to .env or the deployment secrets.")
 
         from pinecone import Pinecone, ServerlessSpec
-        from pinecone.errors.exceptions import NotFoundError
 
         self.index_name = index_name
         self.namespace = namespace
         self.dimension = int(dimension)
         self._client = Pinecone(api_key=api_key)
-        try:
-            description = self._client.indexes.describe(index_name)
-        except NotFoundError:
+        if not self._client.indexes.exists(index_name):
             self._client.create_index(
                 name=index_name,
                 dimension=self.dimension,
@@ -41,7 +37,7 @@ class PineconeVectorStore:
                 timeout=create_timeout,
             )
 
-            description = self._client.indexes.describe(index_name)
+        description = self._client.indexes.describe(index_name)
         actual_dimension = getattr(description, "dimension", None)
         actual_metric = getattr(description, "metric", None)
         if actual_dimension != self.dimension:
@@ -52,9 +48,10 @@ class PineconeVectorStore:
         if actual_metric and actual_metric != "cosine":
             raise ValueError(f"Pinecone index '{index_name}' uses '{actual_metric}'; this app requires cosine similarity.")
 
-        self.index = self._client.index(host=description.host)
+        self.index = self._client.index(index_name)
         self._cache_lock = threading.RLock()
         self._ids_cache: Optional[tuple[float, list[str]]] = None
+        self.index.describe_index_stats()
 
     @staticmethod
     def _safe_metadata_value(value):
@@ -94,9 +91,6 @@ class PineconeVectorStore:
         with self._cache_lock:
             self._ids_cache = None
 
-    def invalidate_listing(self):
-        self._invalidate_ids()
-
     def _all_ids(self) -> list[str]:
         now = time.monotonic()
         with self._cache_lock:
@@ -126,19 +120,6 @@ class PineconeVectorStore:
             response = self.index.fetch(ids=batch, namespace=self.namespace)
             result.update(response.vectors)
         return result
-
-    def snapshot_batches(self):
-        ids = self._all_ids()
-
-        def fetch(offset):
-            return self.get(ids=ids[offset:offset + self.FETCH_BATCH_SIZE])
-
-        # Bound concurrent fetches and preserve the original ID order.
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            window = self.FETCH_BATCH_SIZE * 4
-            for start in range(0, len(ids), window):
-                offsets = range(start, min(start + window, len(ids)), self.FETCH_BATCH_SIZE)
-                yield from executor.map(fetch, offsets)
 
     def _fetch_filter(self, where: dict) -> dict:
         result = {}

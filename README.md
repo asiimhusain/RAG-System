@@ -50,17 +50,17 @@ Chat attachments are extracted into temporary request context and are not embedd
 
 ## Requirements
 
-- Python 3.11 or newer. Use Python 3.12 to match the Docker image.
+- Python 3.11 or newer
 - A Pinecone account and API key for vector storage
 - An OpenAI-compatible generation API key and a Jina API key for the default remote generation, embedding, and reranking configuration
 - Optional tools for particular media formats, such as Tesseract or FFmpeg, when enabled in configuration
 
-The default requirements use the Jina API instead of installing a local model runtime. To use local Sentence Transformers embeddings, install `requirements.txt` and run `python -m pip install 'sentence-transformers>=5,<6'` and set `PERF_LOCAL_EMBEDDING_PATH` to an available model directory. Local model inference can require substantial disk space and memory.
+The default requirements use the Jina API instead of installing a local model runtime. To use local Sentence Transformers embeddings, install `requirements-local-embeddings.txt` and set `PERF_LOCAL_EMBEDDING_PATH` to an available model directory. Local model inference can require substantial disk space and memory.
 
 ## Run locally
 
 ```powershell
-py -3.12 -m venv .venv
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
@@ -75,10 +75,6 @@ Start the app:
 ```powershell
 python -m app.main
 ```
-
-The first page is served while retrieval, generation and chat history warm up in the background. A document query submitted during warm-up may wait for retrieval to finish. For automatic reload during development, run `python -m uvicorn app.main:app --reload`.
-
-To host both the frontend and FastAPI on Vercel from source, see [Vercel deployment](VERCEL.md).
 
 Open <http://127.0.0.1:8000>. The main pages are Chat (`/`), Knowledge Base (`/documents`), and Admin (`/admin`). The FastAPI schema is available at `/docs`.
 

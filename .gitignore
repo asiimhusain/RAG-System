@@ -1,6 +1,5 @@
 .env
 *.env
-.env.*
 !.env.example
 data/
 data_seed/
@@ -14,13 +13,7 @@ frontend/css/tailwind.generated.css
 !frontend/css/tailwind.generated.css
 __pycache__/
 .pytest_cache/
-.venv*/
-.vercel/
+.venv/
 venv/
 *.pyc
 *.log
-*.db
-*.db-shm
-*.db-wal
-*.sqlite
-*.sqlite3

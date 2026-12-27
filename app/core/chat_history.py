@@ -5,7 +5,6 @@ import threading
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 from app.config import settings
-from app.core.database import connect
 from app.core.memory import preference_from, recall_request, safe_excerpt, SENSITIVE
 from app.utils.logger import get_logger
 
@@ -28,7 +27,7 @@ class ChatHistoryManager:
 
     def _get_conn(self):
         if self._conn is None:
-            self._conn = connect(self.db_path, check_same_thread=False)
+            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
@@ -37,12 +36,6 @@ class ChatHistoryManager:
 
     @contextlib.contextmanager
     def _connection(self):
-        if settings.APP_SERVERLESS:
-            with contextlib.closing(connect(self.db_path)) as conn:
-                conn.row_factory = sqlite3.Row
-                conn.execute("PRAGMA foreign_keys=ON")
-                yield conn
-            return
         with self._lock:
             yield self._get_conn()
 
@@ -63,7 +56,6 @@ class ChatHistoryManager:
                         role TEXT NOT NULL,
                         content TEXT NOT NULL,
                         sources TEXT,
-                        query_analysis TEXT,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
                     )

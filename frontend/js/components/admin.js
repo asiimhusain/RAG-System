@@ -992,10 +992,6 @@ export class AdminUI {
                 this.renderUploadQueue(statuses);
                 this.showIndexingEffect('Uploading document', `${i + 1} of ${files.length} - ${file.name}`);
                 try {
-                    const uploadLimit = Number(document.querySelector('meta[name="rag-upload-limit"]')?.content);
-                    if (uploadLimit && file.size > uploadLimit) {
-                        throw new Error(`File exceeds the ${uploadLimit / 1_000_000} MB upload limit.`);
-                    }
                     const data = new FormData();
                     data.append('file', file);
                     data.append('knowledge_base_id', 'default');
