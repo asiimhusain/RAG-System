@@ -10,13 +10,16 @@ export class ExperienceUI {
         this.initComposerMenu();
         $('stop-generation')?.addEventListener('click',()=>{if(chat.generationController)chat.generationController.abort();});
         const settingsDialog=$('retrieval-filters');
-        $('open-research-settings')?.addEventListener('click',()=>{this.closeComposerMenu(true);settingsDialog.showModal();});
+        $('open-research-settings')?.addEventListener('click', () => {
+            this.closeComposerMenu(true);
+            settingsDialog.showModal();
+            if (!this.modelChoices) this.modelChoices = this.loadModels();
+        });
         $('close-research-settings')?.addEventListener('click',()=>settingsDialog.close());
         $('done-research-settings')?.addEventListener('click',()=>settingsDialog.close());
         settingsDialog?.addEventListener('change',()=>{this.replay=null;this.refreshSettingsIndicator();});
         settingsDialog?.addEventListener('close',()=>this.refreshSettingsIndicator());
         this.refreshSettingsIndicator();
-        this.loadModels();
     }
 
     initComposerMenu(){
@@ -59,7 +62,10 @@ export class ExperienceUI {
         try{
             const {models}=await ApiService.experienceOptions();
             for(const model of models){const option=document.createElement('option');option.textContent=model;option.value=model;$('generation-model').appendChild(option);}
-        }catch(error){Toast.show('Could not load model choices. Automatic selection remains available.','info');}
+        } catch {
+            this.modelChoices = null;
+            Toast.show('Could not load model choices. Automatic selection remains available.', 'info');
+        }
     }
 
     options(){

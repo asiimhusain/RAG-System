@@ -126,8 +126,12 @@ class HybridIndex:
     def from_store(cls, store):
         count = store.count()
         records = []
-        for offset in range(0, count, 256):
-            batch = store.get(limit=256, offset=offset, include=["documents", "metadatas", "embeddings"])
+        batches = (
+            store.snapshot_batches() if hasattr(store, "snapshot_batches") else
+            (store.get(limit=256, offset=offset, include=["documents", "metadatas", "embeddings"])
+             for offset in range(0, count, 256))
+        )
+        for batch in batches:
             for i, record_id in enumerate(batch["ids"]):
                 records.append(Record(record_id, Document(id=record_id, page_content=batch["documents"][i], metadata=batch["metadatas"][i] or {}), batch["embeddings"][i]))
         if count != len(records) or count != store.count():

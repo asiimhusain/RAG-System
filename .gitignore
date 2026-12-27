@@ -14,6 +14,7 @@ frontend/css/tailwind.generated.css
 __pycache__/
 .pytest_cache/
 .venv/
+.venv312/
 venv/
 *.pyc
 *.log

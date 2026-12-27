@@ -1,5 +1,6 @@
 .git
 .venv
+.venv312
 venv
 __pycache__
 *.py[cod]
@@ -14,3 +15,11 @@ backups
 .env.*
 !.env.example
 *.log
+# Only font weights referenced by the shipped Inter stylesheets.
+frontend/vendor/inter/files/*-italic.*
+frontend/vendor/inter/files/*-100-normal.*
+frontend/vendor/inter/files/*-200-normal.*
+frontend/vendor/inter/files/*-800-normal.*
+frontend/vendor/inter/files/*-900-normal.*
+tests
+scripts

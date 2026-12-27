@@ -5,6 +5,8 @@ import re
 import time
 import threading
 from pathlib import Path
+from functools import lru_cache
+from starlette.middleware.gzip import GZipMiddleware
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
 from pydantic import BaseModel, Field
@@ -57,6 +59,17 @@ _PRODUCTION_SECURITY_FLAGS = (
 )
 
 def bundled_assets_ready():
+    if settings.APP_PRODUCTION:
+        return production_assets_ready()
+    return check_bundled_assets()
+
+
+@lru_cache(maxsize=1)
+def production_assets_ready():
+    return check_bundled_assets()
+
+
+def check_bundled_assets():
     directory=Path(frontend_dir)
     return all((directory/p).is_file() for p in ("css/tailwind.generated.css","vendor/lucide.js","vendor/inter/400.css"))
 
@@ -80,13 +93,30 @@ def initialize_storage():
     settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     settings.DB_DIR.mkdir(parents=True, exist_ok=True)
 
-def prewarm_query_stack():
-    """Move lazy query-service and local-index initialization out of first chat turn."""
-    from app.api.routes import get_chat_history, get_generator, get_retriever
+def prewarm_retrieval():
+    from app.api.routes import get_retriever
+
     retriever=get_retriever()
     retriever.vector_store.architecture_snapshot()
-    get_generator()
-    get_chat_history()
+
+
+async def prewarm_query_stack():
+    """Prepare independent query services concurrently once the app can serve."""
+    from app.api.routes import get_chat_history, get_generator
+
+    async def warm(name, initialize):
+        started = time.perf_counter()
+        try:
+            await asyncio.to_thread(initialize)
+            logger.info("%s warm-up complete in %.3fs", name, time.perf_counter() - started)
+        except Exception as exc:
+            logger.warning("%s warm-up unavailable (%s); requests can retry", name, type(exc).__name__)
+
+    await asyncio.gather(
+        warm("Retrieval", prewarm_retrieval),
+        warm("Generation", get_generator),
+        warm("Chat history", get_chat_history),
+    )
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -96,19 +126,20 @@ async def lifespan(app: FastAPI):
     from app.core.security_crypto import offline_lock
     lock=offline_lock(settings.DB_DIR) if settings.SECURITY_OFFLINE_LOCK else nullcontext()
     with lock:
-        if settings.PERF_PREWARM_QUERY_STACK:
+        async with run_workers(app):
+            warmup = (
+                asyncio.create_task(prewarm_query_stack(), name="rag-warmup")
+                if settings.PERF_PREWARM_QUERY_STACK else None
+            )
             try:
-                await asyncio.to_thread(prewarm_query_stack)
-                logger.info("Query stack warm-up complete")
-            except Exception as exc:
-                missing=getattr(exc,"name",None)
-                logger.warning("Query stack warm-up unavailable (%s%s); lazy initialization remains enabled",type(exc).__name__,f": {missing}" if missing else "")
-        try:
-            async with run_workers(app):
                 yield
-        finally:
-            from app.api.routes import close_tts_stream_client
-            await close_tts_stream_client()
+            finally:
+                # A thread can keep using the database after its awaiter is
+                # cancelled. Let it finish before releasing the storage lock.
+                if warmup is not None:
+                    await warmup
+                from app.api.routes import close_tts_stream_client
+                await close_tts_stream_client()
 
 @asynccontextmanager
 async def run_workers(app):
@@ -285,7 +316,8 @@ async def protect_admin_console(request: Request, call_next):
             _add_query_cors_headers(response,origin)
         if not public:
             response.headers["Cache-Control"]="no-store"
-            if private_api:audit("request",path,response.status_code,actor)
+            if private_api:
+                await asyncio.to_thread(audit, "request", path, response.status_code, actor)
         response.headers["X-Content-Type-Options"]="nosniff"
         response.headers["X-Frame-Options"]="DENY"
         response.headers["Referrer-Policy"]="no-referrer"
@@ -299,9 +331,27 @@ async def protect_admin_console(request: Request, call_next):
     finally:_current.reset(token)
 
 @app.get("/healthz", include_in_schema=False)
-def healthz():
+async def healthz():
     return {"status": "running"}
 
+class FrontendCompressionMiddleware:
+    def __init__(self, app):
+        self.app = app
+        self.compressed = GZipMiddleware(app, minimum_size=1024, compresslevel=4)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
+        is_frontend = path.startswith("/static/") or path in {"/", "/chat", "/documents", "/admin/"}
+        if is_frontend and not any(name == b"range" for name, _ in scope["headers"]):
+            await self.compressed(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
+app.add_middleware(FrontendCompressionMiddleware)
 app.include_router(router, prefix="/api/v1")
 
 class AdminLoginRequest(BaseModel):
@@ -374,14 +424,38 @@ app.add_api_route("/admin/api/knowledge-sources/{source_id}",delete_knowledge_so
 
 # Mount static frontend
 frontend_dir = os.path.join(os.path.dirname(__file__), "..", "frontend")
-app.mount("/static", StaticFiles(directory=frontend_dir), name="static")
+
+
+class FrontendStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 206, 304):
+            response.headers["Cache-Control"] = "public, max-age=3600" if path.endswith(
+                (".woff", ".woff2")
+            ) else "public, no-cache"
+        return response
+
+
+app.mount("/static", FrontendStaticFiles(directory=frontend_dir), name="static")
+
 
 def frontend_page(name):
+    if settings.APP_PRODUCTION:
+        return HTMLResponse(render_production_page(name))
+    return render_frontend_page(name)
+
+
+@lru_cache(maxsize=3)
+def render_production_page(name):
+    return render_frontend_page(name).body
+
+
+def render_frontend_page(name):
     directory = Path(frontend_dir)
     if bundled_assets_ready():
         html = (directory / name).read_text(encoding="utf-8")
         html = html.replace('<script src="https://cdn.tailwindcss.com"></script>', '<link href="/static/css/tailwind.generated.css" rel="stylesheet">')
-        html = html.replace('<script src="https://unpkg.com/lucide@latest"></script>', '<script src="/static/vendor/lucide.js"></script>')
+        html = html.replace('<script src="https://unpkg.com/lucide@latest"></script>', '<script defer src="/static/vendor/lucide.js"></script>')
         html = re.sub(r'<script>\s*tailwind\.config\s*=.*?</script>', '', html, flags=re.S)
         html = re.sub(r'<link href="https://fonts\.googleapis\.com/[^"]+" rel="stylesheet">', '', html)
         html = html.replace('</head>', ''.join(f'<link rel="stylesheet" href="/static/vendor/inter/{w}.css">' for w in (300,400,500,600,700)) + '</head>')
@@ -411,4 +485,4 @@ def admin_page():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)
+    uvicorn.run(app, host="127.0.0.1", port=8000)

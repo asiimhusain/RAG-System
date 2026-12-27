@@ -221,7 +221,7 @@ class LocalEmbeddings(Embeddings):
         if not resolved.is_dir():raise ValueError("Local embedding path must be a model directory")
         try:
             from sentence_transformers import SentenceTransformer
-        except ImportError as exc:raise RuntimeError("Install requirements-local-embeddings.txt first") from exc
+        except ImportError as exc:raise RuntimeError("Install sentence-transformers>=5,<6 to use local embeddings") from exc
         # A changed model directory gets a distinct namespace. Keep model
         # artifacts immutable rather than replacing files in place.
         manifest=[(str(f.relative_to(resolved)),f.stat().st_size,f.stat().st_mtime_ns)
@@ -244,10 +244,16 @@ class LocalEmbeddings(Embeddings):
     async def aembed_documents(self,texts,task="retrieval.passage"):return await asyncio.to_thread(self.embed_documents,texts,task)
     async def aembed_query(self,text):return await asyncio.to_thread(self.embed_query,text)
 
+
+@lru_cache(maxsize=1)
+def get_local_embeddings(path):
+    # Keep the loaded encoder across vector-client initialization retries.
+    return LocalEmbeddings(path)
+
 class VectorStoreManager:
     def __init__(self):
         logger.info(f"Initializing embedding model: {settings.EMBEDDING_MODEL}")
-        self.embeddings = LocalEmbeddings(settings.PERF_LOCAL_EMBEDDING_PATH) if settings.PERF_LOCAL_EMBEDDING_PATH else JinaEmbeddings(
+        self.embeddings = get_local_embeddings(settings.PERF_LOCAL_EMBEDDING_PATH) if settings.PERF_LOCAL_EMBEDDING_PATH else JinaEmbeddings(
             api_key=settings.JINA_API_KEY, model=settings.EMBEDDING_MODEL)
         dimension = (self.embeddings.encoder.get_sentence_embedding_dimension()
                      if settings.PERF_LOCAL_EMBEDDING_PATH else settings.PINECONE_DIMENSION)

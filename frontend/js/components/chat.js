@@ -1,7 +1,6 @@
 import ApiService from '../services/api.js?v=chat-attachments-1';
 import { Toast, ThemeManager } from './utils.js';
-import VoiceAssistant from './voice_assistant.js?v=voice-interruption-1';
-import {ExperienceUI} from './experience.js?v=chat-attachments-1';
+import {ExperienceUI} from './experience.js?v=on-demand-models-1';
 
 // Use a distinct Sarvam persona from the Simran voice used by Voice Assistant.
 const READ_ALOUD_SPEAKER = 'ishita_enhi_companion';
@@ -57,7 +56,7 @@ export class ChatUI {
         this.bindAttachments();
         this.initVoiceControls();
         this.experience=new ExperienceUI(this);
-        this._initVoiceAssistant();
+        this.initArchitecture();
         this.updateSendButtonState();
 
     }
@@ -285,14 +284,53 @@ export class ChatUI {
 
     initVoiceControls() {
         this.voiceAssistantBtn = document.getElementById('voice-assistant-btn');
-        this.voiceAssistantBtn?.addEventListener('click', () => {
+        this.voiceAssistantBtn?.addEventListener('click', async () => {
+            if (this.voiceAssistantLoading) return;
             if (this.isDictationActive) this.stopDictation();
-            if (this.voiceAssistant?.active) this.voiceAssistant.stop();
-            else this.voiceAssistant?.start();
+            if (this.voiceAssistant?.active) {
+                this.voiceAssistant.stop();
+                return;
+            }
+            if (!this.voiceAssistant) {
+                this.voiceAssistantLoading = true;
+                try {
+                    const {default: VoiceAssistant} = await import('./voice_assistant.js?v=voice-interruption-1');
+                    this._initVoiceAssistant(VoiceAssistant);
+                } catch {
+                    Toast.show('Could not load the voice assistant. Please try again.', 'error');
+                    return;
+                } finally {
+                    this.voiceAssistantLoading = false;
+                }
+            }
+            if (this.isDictationActive) this.stopDictation();
+            this.voiceAssistant.start();
         });
     }
 
-    _initVoiceAssistant() {
+    initArchitecture() {
+        let openArchitecture;
+        let loading = false;
+        document.getElementById('architecture-tab')?.addEventListener('click', async () => {
+            if (loading) return;
+            if (openArchitecture) {
+                openArchitecture();
+                return;
+            }
+            loading = true;
+            try {
+                const {setupArchitecture} = await import('./architecture.js?v=architecture-on-demand-1');
+                openArchitecture = setupArchitecture();
+                openArchitecture?.();
+            } catch {
+                Toast.show('Could not load the architecture diagram. Please try again.', 'error');
+            } finally {
+                loading = false;
+            }
+        });
+    }
+
+    _initVoiceAssistant(VoiceAssistant) {
         this.voiceAssistant = new VoiceAssistant({
             onSessionCreated: (sessionId) => {
                 if (!this.currentSessionId) {
